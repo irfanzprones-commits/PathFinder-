@@ -1,14 +1,5 @@
 # Auto Pathfinder — a Geode mod for Geometry Dash 2.2091
 
-> *"Another me, another slop."* — Me, opening a new repository instead of fixing the old one.
-
-**Full transparency:** Just like last time, I came up with the idea and **Claude** wrote the code. Consider this the spiritual sequel to my spaghetti-code legacy. Expect questionable pathfinding, occasional chaos, and features held together by pure willpower.
-
-### Contributing & License
-* **Open Source:** Completely open source under the **MIT License**. Dig through the mess at your own risk.
-* **Help Wanted:** I really appreciate everyone trying to help me fix the bugs! PRs, issues, and emotional support are always welcome. 🛠️
-* **Contact:** Found a bug, got a fix, or just want to roast the code? DM me on Discord: **`@irfannazri1gd`** 💬
-
 Generates click macros for you by searching the level, and records, replays, edits and exports macros.
 
 > **Read this first — status.** This project was written without access to Geometry Dash.

@@ -29,8 +29,7 @@ void Engine::notify(std::string const& text, bool good) const {
 void Engine::closePauseMenu() {
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return;
-    CCObject* obj = nullptr;
-    CCARRAY_FOREACH(scene->getChildren(), obj) {
+    for (CCNode* obj : scene->getChildrenExt()) {
         if (auto pause = typeinfo_cast<PauseLayer*>(obj)) {
             pause->onResume(nullptr);
             return;
@@ -41,8 +40,7 @@ void Engine::closePauseMenu() {
 bool Engine::pauseMenuOpen() {
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return false;
-    CCObject* obj = nullptr;
-    CCARRAY_FOREACH(scene->getChildren(), obj) {
+    for (CCNode* obj : scene->getChildrenExt()) {
         if (typeinfo_cast<PauseLayer*>(obj)) return true;
     }
     return false;
