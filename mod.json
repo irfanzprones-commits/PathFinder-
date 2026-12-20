@@ -1,0 +1,237 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091"
+	},
+	"id": "autopf.autopathfinder",
+	"name": "Auto Pathfinder",
+	"version": "v0.1.1",
+	"developer": "autopf",
+	"description": "Finds the clicks for you: generate, record, replay, edit and export macros as CSV.",
+	"tags": ["gameplay", "utility"],
+	"settings": {
+		"general-title": {
+			"type": "title",
+			"name": "General"
+		},
+		"safe-mode": {
+			"type": "bool",
+			"name": "Safe mode",
+			"description": "When a replay reaches the end of the level, do not let the game register the completion. The level is restarted instead, so a replay can never submit a completion or progress.",
+			"default": true
+		},
+		"show-hud": {
+			"type": "bool",
+			"name": "Show status text",
+			"description": "Show a small text in the top-left corner of the level while recording, replaying or generating.",
+			"default": true
+		},
+		"notifications": {
+			"type": "bool",
+			"name": "Show confirmations",
+			"description": "Show a pop-up for good news (\"Recording started\", \"Replay finished\"). Warnings and errors are always shown.",
+			"default": true
+		},
+
+		"record-title": {
+			"type": "title",
+			"name": "Record"
+		},
+		"rec-practice-trim": {
+			"type": "bool",
+			"name": "Trim on practice rewind",
+			"description": "In practice mode, loading a checkpoint removes the clicks recorded after that checkpoint, so the recording always matches the attempt you are on. Checkpoints must be placed while recording.",
+			"default": true
+		},
+		"rec-stop-on-complete": {
+			"type": "bool",
+			"name": "Stop when the level is completed",
+			"description": "End the recording automatically when you finish the level.",
+			"default": true
+		},
+
+		"replay-title": {
+			"type": "title",
+			"name": "Replay"
+		},
+		"replay-block-input": {
+			"type": "bool",
+			"name": "Ignore my clicks while replaying",
+			"description": "Mouse, keyboard and touch clicks are swallowed during a replay, so the macro plays exactly as stored.",
+			"default": true
+		},
+		"replay-on-death": {
+			"type": "string",
+			"name": "When the player dies",
+			"description": "Restart: the replay starts again with the next attempt. Stop: the replay ends at the first death.",
+			"default": "Restart",
+			"one-of": ["Restart", "Stop"]
+		},
+
+		"generate-title": {
+			"type": "title",
+			"name": "Generate"
+		},
+		"gen-preset": {
+			"type": "string",
+			"name": "Search preset",
+			"description": "Quick looks a few options ahead, Thorough keeps many candidate paths alive (slower, finds more). You can also cycle it in the control panel.",
+			"default": "Balanced",
+			"one-of": ["Quick", "Balanced", "Thorough"]
+		},
+		"gen-chunk": {
+			"type": "int",
+			"name": "Frames per decision",
+			"description": "How many frames one search step holds a button choice. 0 = use the preset. Smaller is more precise and slower.",
+			"default": 0,
+			"min": 0,
+			"max": 32,
+			"control": { "slider": true }
+		},
+		"gen-beam": {
+			"type": "int",
+			"name": "Candidate paths",
+			"description": "How many candidate paths are kept per search layer. 0 = use the preset. More finds harder routes and uses more memory.",
+			"default": 0,
+			"min": 0,
+			"max": 512
+		},
+		"gen-max-restarts": {
+			"type": "int",
+			"name": "Widening rounds",
+			"description": "When the search gets stuck it rewinds and widens itself. This is the most times it may do that before it gives up.",
+			"default": 64,
+			"min": 1,
+			"max": 1000
+		},
+		"gen-verify": {
+			"type": "bool",
+			"name": "Verify the result",
+			"description": "After the search finds a path, play the finished macro back from the start of the level to confirm that it really completes it, and repair it if it does not.",
+			"default": true
+		},
+		"gen-repair-rounds": {
+			"type": "int",
+			"name": "Repair rounds",
+			"description": "How many times a failed verification may be repaired (search again from shortly before the failure).",
+			"default": 6,
+			"min": 0,
+			"max": 50
+		},
+		"gen-budget-ms": {
+			"type": "int",
+			"name": "Time per screen frame (ms)",
+			"description": "How long the search may work between two drawn frames. Higher is faster overall but makes the screen stutter more.",
+			"default": 14,
+			"min": 1,
+			"max": 200,
+			"control": { "slider": true }
+		},
+		"gen-mute": {
+			"type": "bool",
+			"name": "Mute while generating",
+			"description": "Turn music and sound effects off while a job runs and restore them afterwards.",
+			"default": true
+		},
+		"gen-keep-partial": {
+			"type": "bool",
+			"name": "Keep partial results",
+			"description": "If the search cannot finish the level, still keep the clicks it found so far, so you can edit them or continue from the end.",
+			"default": true
+		},
+		"gen-replay-after": {
+			"type": "bool",
+			"name": "Replay after generating",
+			"description": "Start a replay of the new macro as soon as a generate job succeeds.",
+			"default": false
+		},
+
+		"debug-title": {
+			"type": "title",
+			"name": "Debug CSV"
+		},
+		"debug-csv": {
+			"type": "bool",
+			"name": "Write debug tables",
+			"description": "After every generate or verify job, write CSV tables (summary, per-frame trace, search nodes, per-layer statistics) and a text log into the debug folder.",
+			"default": true
+		},
+		"debug-max-rows": {
+			"type": "int",
+			"name": "Most rows per table",
+			"description": "Caps the size of the search-node table. The solution path is always kept.",
+			"default": 100000,
+			"min": 1000,
+			"max": 2000000
+		},
+
+		"advanced-title": {
+			"type": "title",
+			"name": "Advanced"
+		},
+		"adv-slices-per-frame": {
+			"type": "int",
+			"name": "Physics steps per frame",
+			"description": "The mod measures this itself at the start of every job. Set a number only if the measurement is wrong for your setup (0 = measure).",
+			"default": 0,
+			"min": 0,
+			"max": 16
+		},
+		"adv-lock-seed": {
+			"type": "bool",
+			"name": "Pin the random seed",
+			"description": "Best effort: use the same random seed for every attempt of a job and for replays of its macro, for levels that use random triggers.",
+			"default": true
+		},
+		"adv-invert-player-flag": {
+			"type": "bool",
+			"name": "Swap player 1 and 2 clicks",
+			"description": "Only for two-player levels, and only if recorded or replayed clicks end up on the wrong player: reads the game's \"is player 1\" flag the other way round.",
+			"default": false
+		},
+		"adv-verify-restore": {
+			"type": "bool",
+			"name": "Check checkpoint restores",
+			"description": "After every checkpoint load during a job, check that the player really went back to where the checkpoint was taken, try other ways to restore if not, and stop with a clear message if none works. Turn this off only if the check stops a job that would otherwise work.",
+			"default": true
+		},
+
+		"keys-title": {
+			"type": "title",
+			"name": "Hotkeys"
+		},
+		"key-panel": {
+			"type": "keybind",
+			"name": "Open the control panel",
+			"default": "F6",
+			"category": "gameplay"
+		},
+		"key-record": {
+			"type": "keybind",
+			"name": "Start / stop recording",
+			"default": "F7",
+			"category": "gameplay"
+		},
+		"key-replay": {
+			"type": "keybind",
+			"name": "Start / stop replay",
+			"default": "F8",
+			"category": "gameplay"
+		},
+		"key-generate": {
+			"type": "keybind",
+			"name": "Generate a path",
+			"default": "F9",
+			"category": "gameplay"
+		},
+		"key-cancel": {
+			"type": "keybind",
+			"name": "Cancel generate / stop record or replay",
+			"default": "Shift+F9",
+			"category": "gameplay"
+		}
+	}
+}

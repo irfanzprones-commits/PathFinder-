@@ -1,0 +1,10 @@
+# v0.1.1
+
+* **Fixed: "Every path I could find dies" on any level, even an empty one.** The game checks now and then that damage works, by calling its own death routine with a hidden anti-cheat spike. The mod counted that as a real death, so every step of every search "died" on its first frame. The check is now passed to the game untouched (and no longer stops replays either).
+* **New: every checkpoint restore is checked.** If the player is not back where the checkpoint was taken, the mod tries two other ways to restore, and if none works it stops with a message that says so instead of reporting that every path dies.
+* The debug log now says which build wrote it, what killed the player first (object id and position), how many deaths each object caused, and which restore method is in use.
+* New advanced setting *Check checkpoint restores* (on by default).
+
+# v0.1.0
+
+* First version: generate (beam search with verification and repair), record, replay, click editor, macro library, CSV import / export and debug CSV tables.

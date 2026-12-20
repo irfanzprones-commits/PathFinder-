@@ -1,0 +1,239 @@
+// The pathfinder itself: a resumable beam search over "which buttons are held for the next
+// few frames", with state de-duplication, dead-end memory and backtracking.  It only talks to the
+// game through ISimulator, so it is unit-tested against toy levels (tests/) and driven by the
+// real game in src/engine/.
+#pragma once
+
+#include "Macro.hpp"
+#include "Types.hpp"
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace pf {
+
+using SnapPtr = std::shared_ptr<void>;  // opaque, owned and interpreted by the simulator
+
+class ISimulator {
+public:
+    virtual ~ISimulator() = default;
+
+    // false while an asynchronous operation (level restart) is still running.
+    virtual bool ready() { return true; }
+    // Go back to the true start of the level.  May complete asynchronously: wait for ready().
+    virtual void resetToStart() = 0;
+    // Advance exactly one frame, holding `mask` from the first moment of the frame.
+    virtual Obs step(InputMask mask) = 0;
+    virtual Obs observe() = 0;
+    // Snapshot / rewind of the whole world (checkpoint).  Restoring must also restore which
+    // buttons the players hold.
+    virtual SnapPtr save() = 0;
+    virtual void restore(SnapPtr const& snap) = 0;
+
+    // The simulator can abort a job (e.g. the frame counter does not advance).
+    virtual bool failed() const { return false; }
+    virtual std::string errorMessage() const { return {}; }
+};
+
+struct SearchOptions {
+    uint32_t chunk = 3;            // frames per decision (1 = every frame can toggle the input)
+    uint32_t beamWidth = 64;       // survivors kept per layer
+    uint32_t perBucket = 2;        // max survivors that look alike (same quantised state)
+    uint32_t maxFrames = 240u * 900u;  // give up past this absolute frame
+    bool platformer = false;       // also search left/right
+    std::vector<InputMask> allowed;    // explicit masks to try (empty = derived)
+
+    double toggleCost = 1.0;       // prefer fewer presses/releases
+    double toggleDecay = 0.97;     // per frame
+    double qx = 4.0, qy = 3.0, qv = 0.35;  // diversity buckets
+    double fx = 0.5, fy = 0.25, fv = 0.05; // dead-end memory resolution
+
+    uint32_t reserveKeep = 4;      // pruned nodes remembered per layer for backtracking
+    uint32_t reserveLayers = 64;   // how many layers back we can backtrack
+    uint32_t maxRestarts = 64;
+    double widenFactor = 1.25;     // beam growth after every backtrack
+    uint32_t maxBeamWidth = 512;
+    uint64_t seed = 0x2545F4914F6CDD1DULL;
+
+    bool debug = true;             // collect the node table for the debug CSV
+    uint32_t debugMaxRows = 150000;
+    uint32_t round = 0;            // only used to label debug rows
+
+    static SearchOptions quick() {
+        SearchOptions o;
+        o.chunk = 8;
+        o.beamWidth = 24;
+        return o;
+    }
+    static SearchOptions balanced() { return SearchOptions{}; }
+    static SearchOptions thorough() {
+        SearchOptions o;
+        o.chunk = 2;
+        o.beamWidth = 128;
+        o.perBucket = 3;
+        return o;
+    }
+};
+
+struct Segment {
+    uint32_t frame = 0;   // from this frame on ...
+    InputMask mask = 0;   // ... these buttons are held
+};
+
+enum class NodeStatus : uint8_t { Kept, Reserve, Pruned, Dead, Banned, Duplicate, Doomed, Path, Solution };
+const char* nodeStatusName(NodeStatus s);
+
+struct DebugNode {
+    uint32_t id = 0;
+    uint32_t parent = 0;
+    uint32_t round = 0;
+    uint32_t layer = 0;
+    uint32_t frame = 0;
+    double x = 0, y = 0, yVel = 0;
+    uint8_t mode = 0;
+    bool flipped = false;
+    InputMask mask = 0;
+    float score = 0.f;
+    NodeStatus status = NodeStatus::Kept;
+};
+
+struct LayerStat {
+    uint32_t round = 0;
+    uint32_t layer = 0;
+    uint32_t frame = 0;
+    uint32_t beam = 0;
+    uint32_t candidates = 0;
+    uint32_t dead = 0;
+    uint32_t banned = 0;
+    uint32_t duplicates = 0;
+    uint32_t pruned = 0;
+    uint32_t reserve = 0;
+    double bestX = 0;
+};
+
+struct SearchStats {
+    uint64_t expansions = 0;  // children simulated
+    uint64_t simFrames = 0;
+    uint64_t restores = 0;
+    uint64_t saves = 0;
+    uint32_t restarts = 0;    // backtracks
+    uint32_t layers = 0;      // deepest layer reached
+    uint32_t beamWidth = 0;   // current (possibly widened) width
+};
+
+// Turns "the held mask changes at these frames" into press/release actions.
+std::vector<Action> segmentsToActions(std::vector<Segment> const& segments, InputMask initial);
+
+class BeamSearch {
+public:
+    enum class State { Idle, Running, Solved, Failed, Cancelled };
+
+    BeamSearch(ISimulator& sim, SearchOptions opt);
+
+    // `startSnap` must be a snapshot of the state at `startFrame` (before that frame is stepped).
+    void begin(SnapPtr startSnap, uint32_t startFrame, InputMask heldMask, Obs startObs);
+    // Works until `shouldYield()` returns true (checked after every simulated child) or the
+    // search finishes.
+    State advance(std::function<bool()> const& shouldYield);
+    void cancel();
+
+    State state() const { return m_state; }
+    std::string const& failure() const { return m_failure; }
+
+    std::vector<Segment> solution() const;     // valid when Solved
+    std::vector<Segment> bestPartial() const;  // deepest lineage so far (any state)
+    InputMask heldAtStart() const { return m_heldAtStart; }
+    uint32_t startFrame() const { return m_startFrame; }
+    uint32_t bestFrame() const { return m_bestFrame; }
+    uint32_t solutionFrame() const { return m_solution ? m_solution->frame : 0; }  // when Solved
+    Obs const& bestObs() const { return m_bestObs; }
+    uint32_t layer() const { return m_layer; }
+    uint32_t beamSize() const { return static_cast<uint32_t>(m_beam.size()); }
+
+    SearchStats const& stats() const { return m_stats; }
+    // Marks the final path in the debug table (adds rows even past the row cap).
+    void finalizeDebug();
+    std::vector<DebugNode> takeDebugNodes() { return std::move(m_debugNodes); }
+    std::vector<LayerStat> takeLayerStats() { return std::move(m_layerStats); }
+
+private:
+    struct Node {
+        uint32_t id = 0;
+        std::shared_ptr<Node> parent;
+        SnapPtr snap;
+        uint32_t frame = 0;  // frames elapsed when this state is reached
+        uint32_t layer = 0;
+        InputMask mask = 0;  // buttons held during the chunk that led here
+        Obs obs;
+        float score = 0.f;
+        float toggleLoad = 0.f;
+        uint64_t key = 0;    // coarse bucket (diversity)
+        uint64_t fkey = 0;   // fine key (dead-end memory)
+        int32_t liveKids = 0;
+        bool doomed = false;
+        uint32_t debugIndex = UINT32_MAX;
+    };
+    using NodePtr = std::shared_ptr<Node>;
+
+    struct Reserve {
+        uint32_t layer = 0;
+        std::vector<NodePtr> nodes;
+    };
+
+    void expandOne(NodePtr const& node, InputMask mask);
+    void buildMasks(InputMask prev);
+    void finishLayer();
+    void selectNext();
+    void backtrack();
+    void fail(std::string reason);
+    void doom(NodePtr node);
+    void noteBest(NodePtr const& n);
+    void addDebug(NodePtr const& n, NodeStatus st, bool force = false);
+    void markDebug(NodePtr const& n, NodeStatus st);
+    std::vector<Segment> lineage(NodePtr const& leaf) const;
+    uint64_t rand64();
+
+    ISimulator& m_sim;
+    SearchOptions m_opt;
+    State m_state = State::Idle;
+    std::string m_failure;
+
+    SnapPtr m_startSnap;
+    uint32_t m_startFrame = 0;
+    InputMask m_heldAtStart = 0;
+    NodePtr m_root;
+    NodePtr m_solution;
+    NodePtr m_best;
+    uint32_t m_bestFrame = 0;
+    Obs m_bestObs;
+
+    std::vector<NodePtr> m_beam;
+    size_t m_cursor = 0;
+    size_t m_childIdx = 0;
+    std::vector<InputMask> m_masks;
+    std::vector<NodePtr> m_candidates;
+    std::unordered_map<uint64_t, uint32_t> m_bucketCount;
+    std::unordered_set<uint64_t> m_banned;
+    std::deque<Reserve> m_reserve;
+    uint32_t m_layer = 0;
+    uint32_t m_width = 0;
+    uint32_t m_rootRestarts = 0;
+    bool m_exhausted = false;
+    uint32_t m_nextId = 1;
+    uint64_t m_rng = 1;
+
+    uint32_t m_layerDead = 0, m_layerBanned = 0, m_layerDup = 0, m_layerPruned = 0;
+
+    SearchStats m_stats;
+    std::vector<DebugNode> m_debugNodes;
+    std::vector<LayerStat> m_layerStats;
+    uint64_t m_debugCounter = 0;
+};
+
+}  // namespace pf
