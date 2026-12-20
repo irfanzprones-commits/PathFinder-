@@ -1,0 +1,34 @@
+name: Build Geode Mod (Windows)
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Kept without bindings override so SDK and bindings always match
+      - name: Build Geode mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: latest
+          target: Win64
+
+      - name: Upload .geode
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.build.outputs.build-output }}
+          archive: false
