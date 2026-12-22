@@ -74,7 +74,7 @@ TEST(livesim_override_skips_measuring) {
     CHECK(waitReady(r.sim));
     CHECK_EQ(r.sim.slicesPerFrame(), 2u);
     CHECK(!r.sim.measured());
-    CHECK_EQ(r.bridge.restarts, uint64_t{1});
+    CHECK_EQ(r.bridge.restarts, uint64_t{2});  // the rewind test still runs, then starts over
 }
 
 TEST(livesim_waits_for_an_asynchronous_restart) {
@@ -153,7 +153,9 @@ TEST(livesim_restore_returns_to_the_saved_frame) {
 }
 
 TEST(livesim_fixes_a_progress_counter_the_checkpoint_did_not_restore) {
-    Rig r(toy::simpleCube(), 2);
+    LiveSimOptions opt;
+    opt.rewindTestFrames = 0;
+    Rig r(toy::simpleCube(), 2, opt);
     r.bridge.restoreKeepsProgress = false;
     r.sim.resetToStart();
     CHECK(waitReady(r.sim));
@@ -275,7 +277,9 @@ TEST(livesim_save_reports_failure_instead_of_crashing) {
 // ---------------------------------------------------------------------------------------------
 
 TEST(livesim_checks_every_restore_and_finds_nothing_wrong_when_the_game_rewinds) {
-    Rig r(toy::simpleCube(), 2);
+    LiveSimOptions opt;
+    opt.rewindTestFrames = 0;
+    Rig r(toy::simpleCube(), 2, opt);
     r.sim.resetToStart();
     CHECK(waitReady(r.sim));
     for (int i = 0; i < 10; ++i) r.sim.step(0);
@@ -293,7 +297,9 @@ TEST(livesim_checks_every_restore_and_finds_nothing_wrong_when_the_game_rewinds)
 }
 
 TEST(livesim_uses_another_restore_method_when_the_first_does_not_rewind) {
-    Rig r(toy::simpleCube(), 2);
+    LiveSimOptions opt;
+    opt.rewindTestFrames = 0;
+    Rig r(toy::simpleCube(), 2, opt);
     r.bridge.methods = 3;
     r.bridge.workingMethod = 2;
     r.sim.resetToStart();
@@ -328,7 +334,9 @@ TEST(livesim_uses_another_restore_method_when_the_first_does_not_rewind) {
 }
 
 TEST(livesim_stops_with_a_clear_message_when_no_restore_method_rewinds) {
-    Rig r(toy::simpleCube(), 2);
+    LiveSimOptions opt;
+    opt.rewindTestFrames = 0;
+    Rig r(toy::simpleCube(), 2, opt);
     r.bridge.methods = 2;
     r.bridge.workingMethod = -1;
     r.sim.resetToStart();
@@ -359,7 +367,7 @@ TEST(livesim_a_game_that_ignores_checkpoints_is_reported_and_not_mistaken_for_a_
     }
     CHECK(done);
     CHECK(!gen.success());
-    CHECK_CONTAINS(gen.message(), "did not put the player back");
+    CHECK_CONTAINS(gen.message(), "does not rewind the game completely");
     CHECK(gen.message().find("Every path") == std::string::npos);
 }
 

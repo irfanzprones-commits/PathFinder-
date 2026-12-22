@@ -173,6 +173,8 @@ private:
         Obs obs;
         float score = 0.f;
         float toggleLoad = 0.f;
+        uint32_t toggles = 0;     // never decays: tie-break against pointless clicks
+        uint32_t heldFrames = 0;  // ... and against holding the button for no reason
         uint64_t key = 0;    // coarse bucket (diversity)
         uint64_t fkey = 0;   // fine key (dead-end memory)
         int32_t liveKids = 0;
@@ -218,7 +220,7 @@ private:
     size_t m_childIdx = 0;
     std::vector<InputMask> m_masks;
     std::vector<NodePtr> m_candidates;
-    std::unordered_map<uint64_t, uint32_t> m_bucketCount;
+    std::unordered_map<uint64_t, std::vector<size_t>> m_bucket;  // bucket -> indices into m_candidates
     std::unordered_set<uint64_t> m_banned;
     std::deque<Reserve> m_reserve;
     uint32_t m_layer = 0;

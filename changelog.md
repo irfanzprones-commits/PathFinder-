@@ -1,3 +1,10 @@
+# v0.1.2
+
+* **Fixed: loading a checkpoint did not rewind the player's position.** Every branch of the search continued from where the previous one ended, causing zig-zag flight, false "Every path I could find dies" and macros that fail to replay.
+* The restore check now runs the same frames before and after a rewind and compares them.
+* Fewer pointless clicks.
+* Reaching the end while searching no longer starts the level-complete sequence.
+
 # v0.1.1
 
 * **Fixed: "Every path I could find dies" on any level, even an empty one.** The game checks now and then that damage works, by calling its own death routine with a hidden anti-cheat spike. The mod counted that as a real death, so every step of every search "died" on its first frame. The check is now passed to the game untouched (and no longer stops replays either).

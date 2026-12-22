@@ -29,7 +29,8 @@ void Engine::notify(std::string const& text, bool good) const {
 void Engine::closePauseMenu() {
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return;
-    for (CCNode* obj : scene->getChildrenExt()) {
+    CCObject* obj = nullptr;
+    CCARRAY_FOREACH(scene->getChildren(), obj) {
         if (auto pause = typeinfo_cast<PauseLayer*>(obj)) {
             pause->onResume(nullptr);
             return;
@@ -40,7 +41,8 @@ void Engine::closePauseMenu() {
 bool Engine::pauseMenuOpen() {
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return false;
-    for (CCNode* obj : scene->getChildrenExt()) {
+    CCObject* obj = nullptr;
+    CCARRAY_FOREACH(scene->getChildren(), obj) {
         if (typeinfo_cast<PauseLayer*>(obj)) return true;
     }
     return false;
@@ -444,7 +446,7 @@ void Engine::noteDeath(PlayerObject* player, GameObject* object) {
     std::string what =
         object ? fmt::format("object id {} (type {}) at x={:.1f} y={:.1f}", object->m_objectID,
                              static_cast<int>(object->m_objectType), object->getPositionX(), object->getPositionY())
-               : std::string("no object (out of bounds, or a trigger)");
+               : std::string("no object (a solid block, out of bounds, or a trigger)");
     if (player) what += fmt::format("; the player was at x={:.1f} y={:.1f}", player->getPositionX(), player->getPositionY());
     geode::log::info("Auto-Pathfinder: a death was swallowed: {}", what);
     m_diag.firstDeaths.push_back(what);
@@ -478,6 +480,12 @@ bool Engine::onDestroyPlayer(PlayLayer*, PlayerObject* player, GameObject* objec
         stopReplay(fmt::format("Replay stopped: the player died at frame {}.", liveFrame()));
     }
     return true;
+}
+
+bool Engine::onEndAnimation() {
+    if (!m_sim.jobActive) return true;
+    m_sim.completed = true;
+    return false;
 }
 
 bool Engine::onLevelComplete(PlayLayer*) {

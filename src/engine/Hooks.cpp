@@ -68,6 +68,18 @@ class $modify(APFPlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
     }
 
+    // The end portal starts this before levelComplete().  A checkpoint does not undo it, so while a
+    // job is searching it must not start at all.
+    void playEndAnimationToPos(cocos2d::CCPoint position) {
+        if (!apf::Engine::get().onEndAnimation()) return;
+        PlayLayer::playEndAnimationToPos(position);
+    }
+
+    void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
+        if (!apf::Engine::get().onEndAnimation()) return;
+        PlayLayer::playPlatformerEndAnimationToPos(position, instant);
+    }
+
     void levelComplete() {
         if (!apf::Engine::get().onLevelComplete(this)) return;
         PlayLayer::levelComplete();

@@ -9,10 +9,33 @@ namespace apf {
 
 namespace {
 
-// A retained checkpoint plus the RNG seed (the checkpoint does not carry it).
+// Loading a checkpoint outside the game's own respawn brought back velocity and the node position,
+// but the physics carried on from wherever the previous branch had left the player.  So keep the
+// positions ourselves and write them back.
+struct PlayerPos {
+    cocos2d::CCPoint node;      // what getPositionX/Y report
+    cocos2d::CCPoint physics;   // PlayerObject::m_position
+    cocos2d::CCPoint last;
+};
+
+PlayerPos positionOf(PlayerObject* p) {
+    if (!p) return {};
+    return {p->getPosition(), p->m_position, p->m_lastPosition};
+}
+
+void putBack(PlayerObject* p, PlayerPos const& pos) {
+    if (!p) return;
+    p->setPosition(pos.node);
+    p->m_position = pos.physics;  // after setPosition, so it has the last word
+    p->m_lastPosition = pos.last;
+}
+
+// A retained checkpoint plus what it does not (reliably) carry.
 struct GdSnap {
     CheckpointObject* checkpoint = nullptr;
     uint64_t seed = 0;
+    PlayerPos p1, p2;
+    pf::InputMask held = 0;
 
     GdSnap() = default;
     GdSnap(GdSnap const&) = delete;
@@ -109,6 +132,9 @@ pf::SnapPtr GdBridge::saveState() {
     auto snap = std::make_shared<GdSnap>();
     snap->checkpoint = cp;
     snap->seed = static_cast<uint64_t>(pl->m_randomSeed);
+    snap->p1 = positionOf(pl->m_player1);
+    snap->p2 = positionOf(pl->m_player2);
+    snap->held = Engine::actualMask(pl);
     return snap;
 }
 
@@ -143,6 +169,9 @@ void GdBridge::restoreState(pf::SnapPtr const& snap, uint32_t method) {
         note("restoring a checkpoint with \"" + restoreMethodName(method) + "\"");
     }
 
+    // Buttons first: anything a press or release does to the player is then overwritten by the load.
+    m_engine.applyMask(pl, s->held);
+
     switch (method) {
         case 1:
             // The game's loader, then hand each player its own part of the checkpoint again.
@@ -172,6 +201,10 @@ void GdBridge::restoreState(pf::SnapPtr const& snap, uint32_t method) {
             pl->loadFromCheckpoint(cp);
             break;
     }
+
+    putBack(pl->m_player1, s->p1);
+    putBack(pl->m_player2, s->p2);
+    pl->m_levelEndAnimationStarted = false;  // a branch that reached the end must not mark the others
 
     pl->m_queuedButtons.clear();  // clicks queued for the abandoned future
     pl->m_extraDelta = 0.0;

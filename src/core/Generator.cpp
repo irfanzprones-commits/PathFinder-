@@ -117,6 +117,7 @@ void Generator::stepPrefix() {
     if (m_waiting) {
         if (!m_sim.ready()) return;
         m_waiting = false;
+        if (m_sim.failed()) return;  // advance() reports the simulator's own reason
     }
     if (m_f < m_startFrame) {
         InputMask mask = m_cursor.at(m_f);
@@ -212,6 +213,7 @@ void Generator::stepVerify() {
     if (m_waiting) {
         if (!m_sim.ready()) return;
         m_waiting = false;
+        if (m_sim.failed()) return;  // advance() reports the simulator's own reason
     }
 
     InputMask mask = m_cursor.at(m_f);

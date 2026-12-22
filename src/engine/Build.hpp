@@ -3,6 +3,6 @@
 
 namespace apf {
 
-inline constexpr char kBuild[] = "v0.1.1 (damage-check fix, restore check)";
+inline constexpr char kBuild[] = "v0.1.2 (position restore, rewind test)";
 
 }  // namespace apf

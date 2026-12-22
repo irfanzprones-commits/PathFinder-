@@ -62,10 +62,12 @@ bool LiveSim::ready() {
         return false;
     }
     m_bridge.setWaitingForStart(false);
-    if (m_needCalibration) {
-        calibrate();
+    bool const testRewind = m_needRewindTest && m_opt.verifyRestore && m_opt.rewindTestFrames > 0;
+    if (m_needCalibration || testRewind) {
+        if (m_needCalibration) calibrate();
+        if (!m_failed && testRewind) rewindTest();
         if (m_failed) return true;
-        beginRestart();  // measuring ran the level for a few frames: start over
+        beginRestart();  // both ran the level for a few frames: start over
         return false;
     }
     m_phase = Phase::Ready;
@@ -108,6 +110,55 @@ void LiveSim::calibrate() {
     m_measured = true;
     m_needCalibration = false;
     m_notes.push_back("Measured " + std::to_string(m_slices) + " progress tick(s) per frame");
+}
+
+// Reading the position straight after a restore only shows what the loader wrote, not what the
+// physics will continue from.  So, once per job: run a few frames, rewind, run the same frames
+// again, and require the same result.
+void LiveSim::rewindTest() {
+    m_needRewindTest = false;
+    rawStep(0);  // the first step after a restart may be special: do not let it into the comparison
+    if (m_failed) return;
+    Snap s;
+    s.inner = m_bridge.saveState();
+    if (!s.inner) return;  // reported where the search needs a snapshot
+    s.progress = m_bridge.progress();
+    s.obs = m_bridge.observe();
+
+    auto run = [&]() {
+        std::vector<Obs> out;
+        for (uint32_t i = 0; i < m_opt.rewindTestFrames && !m_failed; ++i) {
+            rawStep(maskBit(Button::Jump));
+            out.push_back(m_bridge.observe());
+        }
+        return out;
+    };
+    auto same = [](Obs const& a, Obs const& b) {
+        return std::fabs(a.x - b.x) < 0.01 && std::fabs(a.y - b.y) < 0.01 && std::fabs(a.yVel - b.yVel) < 0.01 &&
+               a.onGround == b.onGround && a.dead == b.dead;
+    };
+
+    std::vector<Obs> const expected = run();
+    uint32_t const methods = std::max<uint32_t>(1, m_bridge.restoreMethods());
+    std::string detail;
+    for (uint32_t i = 0; i < methods && !m_failed; ++i) {
+        uint32_t const method = (m_method + i) % methods;
+        applyRestore(s, method);
+        std::vector<Obs> const again = run();
+        if (m_failed) return;
+        size_t k = 0;
+        while (k < expected.size() && same(expected[k], again[k])) ++k;
+        if (k == expected.size()) {
+            m_method = method;
+            m_notes.push_back("Rewind test passed with restore method \"" + m_bridge.restoreMethodName(method) + "\"");
+            return;
+        }
+        detail = "frame " + std::to_string(k + 1) + " after the rewind: x=" + num(again[k].x) + " y=" + num(again[k].y) +
+                 ", first time: x=" + num(expected[k].x) + " y=" + num(expected[k].y);
+        m_notes.push_back("Rewind test failed with restore method \"" + m_bridge.restoreMethodName(method) + "\": " + detail);
+    }
+    fail("Loading a checkpoint does not rewind the game completely (" + detail +
+         "), so the search would be working from wrong positions. It stopped here.");
 }
 
 Obs LiveSim::step(InputMask mask) {

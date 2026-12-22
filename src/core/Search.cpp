@@ -128,7 +128,7 @@ void BeamSearch::begin(SnapPtr startSnap, uint32_t startFrame, InputMask held, O
     m_cursor = 0;
     m_childIdx = 0;
     m_candidates.clear();
-    m_bucketCount.clear();
+    m_bucket.clear();
     m_layerDead = m_layerBanned = m_layerDup = m_layerPruned = 0;
     m_state = State::Running;
 }
@@ -271,8 +271,12 @@ void BeamSearch::expandOne(NodePtr const& node, InputMask mask) {
     bool toggled = mask != node->mask;
     child->toggleLoad = node->toggleLoad * static_cast<float>(std::pow(m_opt.toggleDecay, m_opt.chunk)) +
                         (toggled ? 1.f : 0.f);
+    child->toggles = node->toggles + (toggled ? 1u : 0u);
+    child->heldFrames = node->heldFrames + (mask ? f - node->frame : 0u);
     float noise = static_cast<float>(rand64() % 1000ULL) * 1e-6f;
-    child->score = static_cast<float>(o.x) - static_cast<float>(m_opt.toggleCost) * child->toggleLoad + noise;
+    // toggleLoad fades, so on its own an old pointless click soon costs less than the noise.
+    child->score = static_cast<float>(o.x) - static_cast<float>(m_opt.toggleCost) * child->toggleLoad -
+                   0.01f * static_cast<float>(child->toggles) - 0.001f * static_cast<float>(child->heldFrames) + noise;
     child->key = stateKey(o, mask, m_opt.qx, m_opt.qy, m_opt.qv);
     child->fkey = stateKey(o, mask, m_opt.fx, m_opt.fy, m_opt.fv);
 
@@ -282,22 +286,38 @@ void BeamSearch::expandOne(NodePtr const& node, InputMask mask) {
         return;
     }
 
-    uint32_t& cnt = m_bucketCount[child->key];
-    if (cnt >= m_opt.perBucket) {
-        // An equivalent state already survived this layer.  The parent still counts it as
-        // "possibly alive" so a dead-end is never declared on the strength of a skipped twin.
+    // Only perBucket look-alike states survive a layer.  Buckets are coarse, so normally the
+    // first ones found stay.  But when two states are the same at fine resolution their futures are
+    // too: then keep the cheaper history (presses and frames held, which unlike toggleLoad do not
+    // make an old long hold look better than a plain tap made just now).
+    auto cost = [](NodePtr const& n) { return 4u * n->toggles + n->heldFrames; };
+    auto& bucket = m_bucket[child->key];
+    size_t slot = m_candidates.size();
+    if (bucket.size() >= m_opt.perBucket) {
+        // The parent still counts a skipped twin as "possibly alive" so a dead-end is never
+        // declared on the strength of it.
         ++m_layerDup;
-        ++node->liveKids;
-        addDebug(child, NodeStatus::Duplicate);
-        return;
+        for (size_t i : bucket) {
+            if (m_candidates[i]->fkey == child->fkey && cost(child) < cost(m_candidates[i])) slot = i;
+        }
+        if (slot == m_candidates.size()) {
+            ++node->liveKids;
+            addDebug(child, NodeStatus::Duplicate);
+            return;
+        }
+        markDebug(m_candidates[slot], NodeStatus::Duplicate);
     }
-    ++cnt;
 
     child->snap = m_sim.save();
     ++m_stats.saves;
     ++node->liveKids;
     addDebug(child, NodeStatus::Kept);
-    m_candidates.push_back(std::move(child));
+    if (slot == m_candidates.size()) {
+        bucket.push_back(slot);
+        m_candidates.push_back(std::move(child));
+    } else {
+        m_candidates[slot] = std::move(child);
+    }
 }
 
 void BeamSearch::doom(NodePtr n) {
@@ -431,7 +451,7 @@ void BeamSearch::selectNext() {
     m_cursor = 0;
     m_childIdx = 0;
     m_candidates.clear();
-    m_bucketCount.clear();
+    m_bucket.clear();
 }
 
 void BeamSearch::backtrack() {
@@ -441,7 +461,7 @@ void BeamSearch::backtrack() {
         m_cursor = 0;
         m_childIdx = 0;
         m_candidates.clear();
-        m_bucketCount.clear();
+        m_bucket.clear();
         m_layerDead = m_layerBanned = m_layerDup = m_layerPruned = 0;
     };
     auto restartFromRoot = [&]() {

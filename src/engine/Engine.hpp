@@ -101,6 +101,7 @@ public:
     bool isDamageCheck(PlayLayer* pl, GameObject* object) const;
     void afterDamageCheck(PlayLayer* pl, PlayerObject* player, bool wasDead);
     bool onDestroyPlayer(PlayLayer* pl, PlayerObject* player, GameObject* object);  // true = let the game kill the player
+    bool onEndAnimation();                    // false = a job is running: just note that the end was reached
     bool onLevelComplete(PlayLayer* pl);  // true = let the game finish the level
     void onCheckpointCreated(PlayLayer* pl, CheckpointObject* cp);
     void onCheckpointLoaded(PlayLayer* pl, CheckpointObject* cp);

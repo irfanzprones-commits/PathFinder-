@@ -58,6 +58,7 @@ struct LiveSimOptions {
     uint32_t maxStepRetries = 8;
     uint32_t mismatchLimit = 3;          // consecutive steps with an unexpected progress delta
     bool verifyRestore = true;           // check after every restore that the player is back
+    uint32_t rewindTestFrames = 12;      // once per job: run, rewind, run again, compare
     double restoreTolerance = 0.5;       // how far (level units) the player may be from the saved spot;
                                          // one physics tick moves it by 1 to 2 units, so this is generous
 };
@@ -105,6 +106,7 @@ private:
 
     void beginRestart();
     void calibrate();
+    void rewindTest();
     uint32_t rawStep(InputMask mask);
     void fail(std::string msg);
     void applyRestore(Snap const& s, uint32_t method);
@@ -120,6 +122,7 @@ private:
     uint32_t m_slices = 0;
     bool m_measured = false;
     bool m_needCalibration = true;
+    bool m_needRewindTest = true;
 
     InputMask m_pending = 0;
     bool m_pendingValid = false;

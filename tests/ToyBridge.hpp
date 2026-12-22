@@ -36,6 +36,11 @@ public:
     uint32_t methods = 1;
     int workingMethod = 0;
     double restoreJitter = 0.0;          // after a restore the player is reported this far off in x
+    // What the real game did: a restore brings back the *reported* position, but physics carries
+    // on from where it was.  Methods below this number have that defect.
+    uint32_t stalePositionBelow = 0;
+    bool stale = false;
+    double shownX = 0, shownY = 0;
 
     // state / log ---------------------------------------------------------------------------
     uint64_t prog = 0;
@@ -75,6 +80,7 @@ public:
     void runUpdate() override {
         if (stuck) return;
         ++updates;
+        stale = false;
         uint32_t slices = S;
         if (firstStepShort && stepsSinceRestart == 0 && S > 1) slices = S - 1;
         if (speedChangeAfterSteps >= 0 && stepsSinceRestart >= static_cast<uint64_t>(speedChangeAfterSteps))
@@ -92,6 +98,10 @@ public:
     pf::Obs observe() override {
         pf::Obs o = world.observe();
         if (jitterActive) o.x += restoreJitter;
+        if (stale) {
+            o.x = shownX;
+            o.y = shownY;
+        }
         return o;
     }
 
@@ -109,7 +119,17 @@ public:
         lastMethod = method;
         if (workingMethod < 0 || method != static_cast<uint32_t>(workingMethod)) return;  // the game did nothing
         auto const* s = static_cast<Saved const*>(snap.get());
+        State const before = world.state();
         world.restore(s->world);
+        if (method < stalePositionBelow) {
+            auto mixed = std::make_shared<State>(world.state());
+            shownX = mixed->x;
+            shownY = mixed->y;
+            stale = true;
+            mixed->x = before.x;
+            mixed->y = before.y;
+            world.restore(mixed);
+        }
         if (restoreKeepsProgress)
             prog = s->prog;
         else
