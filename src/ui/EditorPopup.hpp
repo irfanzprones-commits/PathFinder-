@@ -21,7 +21,7 @@ protected:
     enum class Tab { Clicks, Tools };
 
     static EditorPopup* create();
-    bool init();
+    bool init() override;
 
     // layout
     void buildHeader();

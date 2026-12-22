@@ -15,7 +15,7 @@ public:
 
 protected:
     static PanelPopup* create();
-    bool init();
+    bool init() override;
     void refresh(float dt);
 
     cocos2d::CCLabelBMFont* m_status = nullptr;

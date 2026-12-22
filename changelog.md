@@ -1,3 +1,8 @@
+# v0.1.3
+
+* Fixed the build with Geode v5+: replaced the removed `CCARRAY_FOREACH` macro.
+* Marked the popup `init()` methods as `override` to silence compiler warnings.
+
 # v0.1.2
 
 * **Fixed: loading a checkpoint did not rewind the player's position.** Every branch of the search continued from where the previous one ended, causing zig-zag flight, false "Every path I could find dies" and macros that fail to replay.

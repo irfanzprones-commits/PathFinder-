@@ -19,7 +19,7 @@ protected:
     enum class Source { Library, Imports };
 
     static ManagerPopup* create();
-    bool init();
+    bool init() override;
 
     void buildStatic();
     void switchSource(Source source);

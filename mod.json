@@ -8,7 +8,7 @@
 	},
 	"id": "autopf.autopathfinder",
 	"name": "Auto Pathfinder",
-	"version": "v0.1.2",
+	"version": "v0.1.3",
 	"developer": "autopf",
 	"description": "Finds the clicks for you: generate, record, replay, edit and export macros as CSV.",
 	"tags": ["gameplay", "utility"],

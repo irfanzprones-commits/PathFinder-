@@ -3,6 +3,6 @@
 
 namespace apf {
 
-inline constexpr char kBuild[] = "v0.1.2 (position restore, rewind test)";
+inline constexpr char kBuild[] = "v0.1.3 (Geode v5 build fix)";
 
 }  // namespace apf
