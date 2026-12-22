@@ -5,26 +5,15 @@
 namespace apf::cfg {
 
 Preset preset() {
-    std::string p = text("gen-preset");
-    if (p == "Quick") return Preset::Quick;
-    if (p == "Thorough") return Preset::Thorough;
-    return Preset::Balanced;
+    return text("gen-preset") == "Deep" ? Preset::Deep : Preset::Fast;
 }
 
 char const* presetName(Preset p) {
-    switch (p) {
-        case Preset::Quick: return "Quick";
-        case Preset::Thorough: return "Thorough";
-        default: return "Balanced";
-    }
+    return p == Preset::Deep ? "Deep" : "Fast";
 }
 
 Preset nextPreset(Preset p) {
-    switch (p) {
-        case Preset::Quick: return Preset::Balanced;
-        case Preset::Balanced: return Preset::Thorough;
-        default: return Preset::Quick;
-    }
+    return p == Preset::Fast ? Preset::Deep : Preset::Fast;
 }
 
 void setPreset(Preset p) {
@@ -33,11 +22,10 @@ void setPreset(Preset p) {
 
 pf::GenOptions genOptions(bool platformer, bool twoPlayer, uint32_t startFrame, bool verifyOnly) {
     pf::GenOptions g;
-    switch (preset()) {
-        case Preset::Quick: g.search = pf::SearchOptions::quick(); break;
-        case Preset::Thorough: g.search = pf::SearchOptions::thorough(); break;
-        default: g.search = pf::SearchOptions::balanced(); break;
-    }
+    // Fast = practice-mode search.  Deep = the old beam search, very slow but tries many paths.
+    g.search = preset() == Preset::Deep ? pf::SearchOptions::thorough() : pf::SearchOptions::balanced();
+    g.search.practice = preset() == Preset::Fast;
+    if (g.search.practice) g.search.chunk = 4;
     pf::SearchOptions& s = g.search;
 
     int64_t chunk = integer("gen-chunk");

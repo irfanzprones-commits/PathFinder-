@@ -8,7 +8,7 @@
 	},
 	"id": "autopf.autopathfinder",
 	"name": "Auto Pathfinder",
-	"version": "v0.1.3",
+	"version": "v0.2.1",
 	"developer": "autopf",
 	"description": "Finds the clicks for you: generate, record, replay, edit and export macros as CSV.",
 	"tags": ["gameplay", "utility"],
@@ -77,10 +77,10 @@
 		},
 		"gen-preset": {
 			"type": "string",
-			"name": "Search preset",
-			"description": "Quick looks a few options ahead, Thorough keeps many candidate paths alive (slower, finds more). You can also cycle it in the control panel.",
-			"default": "Balanced",
-			"one-of": ["Quick", "Balanced", "Thorough"]
+			"name": "Search mode",
+			"description": "Fast plays the level like practice mode: go forward, and rewind only after dying. Deep tries many paths at once and is much slower; use it only if Fast gets stuck.",
+			"default": "Fast",
+			"one-of": ["Fast", "Deep"]
 		},
 		"gen-chunk": {
 			"type": "int",
@@ -94,7 +94,7 @@
 		"gen-beam": {
 			"type": "int",
 			"name": "Candidate paths",
-			"description": "How many candidate paths are kept per search layer. 0 = use the preset. More finds harder routes and uses more memory.",
+			"description": "Deep mode only. How many candidate paths are kept per search layer. 0 = use the preset. More finds harder routes and uses more memory.",
 			"default": 0,
 			"min": 0,
 			"max": 512
@@ -102,7 +102,7 @@
 		"gen-max-restarts": {
 			"type": "int",
 			"name": "Widening rounds",
-			"description": "When the search gets stuck it rewinds and widens itself. This is the most times it may do that before it gives up.",
+			"description": "Deep mode only. When the search gets stuck it rewinds and widens itself. This is the most times it may do that before it gives up.",
 			"default": 64,
 			"min": 1,
 			"max": 1000
@@ -125,7 +125,7 @@
 			"type": "int",
 			"name": "Time per screen frame (ms)",
 			"description": "How long the search may work between two drawn frames. Higher is faster overall but makes the screen stutter more.",
-			"default": 14,
+			"default": 50,
 			"min": 1,
 			"max": 200,
 			"control": { "slider": true }
@@ -157,7 +157,7 @@
 			"type": "bool",
 			"name": "Write debug tables",
 			"description": "After every generate or verify job, write CSV tables (summary, per-frame trace, search nodes, per-layer statistics) and a text log into the debug folder.",
-			"default": true
+			"default": false
 		},
 		"debug-max-rows": {
 			"type": "int",

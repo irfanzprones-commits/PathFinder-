@@ -8,7 +8,7 @@ else()
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(AutoPathfinder VERSION 0.1.3)
+project(AutoPathfinder VERSION 0.2.1)
 
 # Every .cpp under src/: src/main.cpp, src/engine (hooks, game glue), src/ui (popups, HUD) and src/core
 # (the pure C++ pathfinder, macro model and CSV code - also built natively by tests/CMakeLists.txt).

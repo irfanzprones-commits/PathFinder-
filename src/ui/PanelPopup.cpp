@@ -19,7 +19,7 @@ constexpr float kWidth = 400.f;
 constexpr float kHeight = 290.f;
 
 std::string presetCaption() {
-    return std::string("Preset: ") + cfg::presetName(cfg::preset());
+    return std::string("Mode: ") + cfg::presetName(cfg::preset());
 }
 
 std::string debugCaption() {

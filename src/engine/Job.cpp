@@ -124,12 +124,24 @@ void Job::buildOverlay() {
 void Job::refreshOverlay() {
     if (!m_gen || !m_line1) return;
     pf::GenProgress p = m_gen->progress();
-    m_line1->setString(fmt::format("{}   frame {}   best {:.1f}% (frame {})", pf::genPhaseName(p.phase), p.frame,
-                                   p.bestPercent, p.bestFrame)
-                           .c_str());
-    m_line2->setString(fmt::format("round {}   beam {}/{}   layer {}   {} steps   restarts {}", p.round, p.beam,
-                                   p.beamWidth, p.layer, p.expansions, p.restarts)
-                           .c_str());
+    // Three numbered steps, in plain words.
+    std::string step;
+    switch (p.phase) {
+        case pf::GenPhase::Prefix: step = "Step 1 of 3: getting ready"; break;
+        case pf::GenPhase::Search: step = fmt::format("Step 2 of 3: finding clicks  (best {:.1f}%)", p.bestPercent); break;
+        case pf::GenPhase::Verify: step = fmt::format("Step 3 of 3: checking from the start  ({:.1f}%)", p.percent); break;
+        default: step = "Finishing"; break;
+    }
+    std::string detail;
+    if (p.phase == pf::GenPhase::Search) {
+        detail = p.stepSize ? fmt::format("Play, die, rewind, try again.  Tries: {}  Timing: {} frame(s)", p.expansions, p.stepSize)
+                            : fmt::format("Deep mode.  Tries: {}  Paths kept: {}", p.expansions, p.beam);
+    } else if (p.phase == pf::GenPhase::Verify) {
+        detail = "Replaying the result to make sure it finishes the level.";
+    }
+    if (p.round > 0) detail += fmt::format("  (fix #{})", p.round);
+    m_line1->setString(step.c_str());
+    m_line2->setString(detail.c_str());
     double frac = (p.phase == pf::GenPhase::Verify ? p.percent : p.bestPercent) / 100.0;
     frac = std::clamp(frac, 0.0, 1.0);
     m_bar->setContentSize({std::max(1.f, static_cast<float>(frac) * m_barWidth), 7.f});

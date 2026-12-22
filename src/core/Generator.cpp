@@ -106,6 +106,8 @@ SearchOptions Generator::searchOptionsForRound() const {
     o.seed += 7919ULL * m_round;
     double growth = 1.0 + 0.5 * static_cast<double>(m_round);
     o.beamWidth = std::min<uint32_t>(o.maxBeamWidth, static_cast<uint32_t>(o.beamWidth * growth));
+    // The practice search has no randomness: after a failed check, use finer timing instead.
+    if (o.practice) o.chunk = std::max<uint32_t>(1, o.chunk >> std::min<uint32_t>(m_round, 2));
     return o;
 }
 
@@ -139,7 +141,9 @@ void Generator::stepPrefix() {
         return;
     }
     InputMask held = m_f == 0 ? InputMask{0} : m_cursor.at(m_f - 1);
-    m_search = std::make_unique<BeamSearch>(m_sim, searchOptionsForRound());
+    SearchOptions const so = searchOptionsForRound();
+    if (so.practice) m_search = std::make_unique<PracticeSearch>(m_sim, so);
+    else m_search = std::make_unique<BeamSearch>(m_sim, so);
     m_search->begin(std::move(snap), m_startFrame, held, m_sim.observe());
     m_phase = GenPhase::Search;
     note("Round " + std::to_string(m_round) + ": search from frame " + std::to_string(m_startFrame));
@@ -169,7 +173,7 @@ void Generator::absorbSearch() {
 
 void Generator::stepSearch(std::function<bool()> const& shouldYield) {
     auto st = m_search->advance(shouldYield);
-    if (st == BeamSearch::State::Running) return;
+    if (st == ISearch::State::Running) return;
     absorbSearch();
 
     auto append = [&](std::vector<Segment> const& segs) {
@@ -179,7 +183,7 @@ void Generator::stepSearch(std::function<bool()> const& shouldYield) {
         m_macro.setActions(std::move(acts));
     };
 
-    if (st == BeamSearch::State::Solved) {
+    if (st == ISearch::State::Solved) {
         uint32_t endFrame = m_search->solutionFrame();
         append(m_search->solution());
         note("Round " + std::to_string(m_round) + ": path found, " + std::to_string(m_macro.pressCount()) +
@@ -193,7 +197,7 @@ void Generator::stepSearch(std::function<bool()> const& shouldYield) {
             closeOpenHolds(endFrame);
             finishOk("Path found (not verified)");
         }
-    } else if (st == BeamSearch::State::Failed) {
+    } else if (st == ISearch::State::Failed) {
         append(m_search->bestPartial());
         std::string why = m_search->failure();
         m_search.reset();
@@ -252,6 +256,8 @@ void Generator::repair(uint32_t d, char const* why) {
         return;
     }
     ++m_round;
+    // A failed check can mean a rewind left an orb, pad or trigger used up: reset everything from now on.
+    if (m_sim.useFullRewind()) note("The check failed, so rewinds now reset the whole level first (slower)");
     uint32_t back = m_opt.repairBackFrames << std::min<uint32_t>(m_round - 1, 5);
     uint32_t s = d > back ? d - back : 0;
     s = std::max(s, m_userStart);
@@ -302,6 +308,7 @@ GenProgress Generator::progress() const {
         p.expansions += m_search->stats().expansions;
         p.restarts += m_search->stats().restarts;
         p.beamWidth = m_search->stats().beamWidth;
+        p.stepSize = m_search->stats().stepSize;
         p.percent = m_search->bestObs().percent;
         p.bestPercent = std::max(p.bestPercent, m_search->bestObs().percent);
     }

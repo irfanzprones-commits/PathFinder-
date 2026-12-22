@@ -75,6 +75,7 @@ public:
     SnapPtr save() override;
     void restore(SnapPtr const& snap) override;
     bool failed() const override { return m_failed; }
+    bool useFullRewind() override;
     std::string errorMessage() const override { return m_error; }
 
     // Called by the game's hook at the entry of every slice while a step is running.

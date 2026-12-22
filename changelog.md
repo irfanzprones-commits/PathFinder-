@@ -1,3 +1,14 @@
+# v0.2.1
+
+* If the final check fails, later rewinds use the practice-style respawn, which resets the level before loading the checkpoint.
+
+# v0.2.0
+
+* **New Fast mode (default):** plays forward like practice mode and rewinds only after a death. Far fewer checkpoint loads.
+* The old search is still available as **Deep** mode.
+* The progress box now shows three numbered steps in plain words.
+* Defaults: more work per screen frame (50 ms), debug tables off.
+
 # v0.1.3
 
 * Fixed the build with Geode v5+: replaced the removed `CCARRAY_FOREACH` macro.

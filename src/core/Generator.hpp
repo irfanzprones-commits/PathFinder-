@@ -41,6 +41,7 @@ struct GenProgress {
     uint32_t beamWidth = 0;
     uint64_t expansions = 0;
     uint32_t restarts = 0;
+    uint32_t stepSize = 0;  // practice search only (0 = beam search)
 };
 
 class Generator {
@@ -104,7 +105,7 @@ private:
     double m_bestPercent = 0;
     uint32_t m_bestFrame = 0;
 
-    std::unique_ptr<BeamSearch> m_search;
+    std::unique_ptr<ISearch> m_search;
     std::vector<Obs> m_trace;
     std::vector<DebugNode> m_debugNodes;
     std::vector<LayerStat> m_layerStats;

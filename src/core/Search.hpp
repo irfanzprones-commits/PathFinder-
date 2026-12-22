@@ -37,11 +37,17 @@ public:
     virtual void restore(SnapPtr const& snap) = 0;
 
     // The simulator can abort a job (e.g. the frame counter does not advance).
+    // Switch to the most thorough (slower) way of rewinding.  false = there is no other way.
+    virtual bool useFullRewind() { return false; }
+
     virtual bool failed() const { return false; }
     virtual std::string errorMessage() const { return {}; }
 };
 
 struct SearchOptions {
+    // true = "practice mode" search (PracticeSearch): play forward, rewind only after a death.
+    // false = the older, much slower beam search.  `chunk` is the first step size for both.
+    bool practice = false;
     uint32_t chunk = 3;            // frames per decision (1 = every frame can toggle the input)
     uint32_t beamWidth = 64;       // survivors kept per layer
     uint32_t perBucket = 2;        // max survivors that look alike (same quantised state)
@@ -118,21 +124,44 @@ struct LayerStat {
 };
 
 struct SearchStats {
-    uint64_t expansions = 0;  // children simulated
+    uint64_t expansions = 0;  // choices tried
     uint64_t simFrames = 0;
     uint64_t restores = 0;
     uint64_t saves = 0;
     uint32_t restarts = 0;    // backtracks
     uint32_t layers = 0;      // deepest layer reached
     uint32_t beamWidth = 0;   // current (possibly widened) width
+    uint32_t stepSize = 0;    // practice search: frames per decision in the current pass
 };
 
 // Turns "the held mask changes at these frames" into press/release actions.
 std::vector<Action> segmentsToActions(std::vector<Segment> const& segments, InputMask initial);
 
-class BeamSearch {
+// What the Generator needs from a search method.
+class ISearch {
 public:
     enum class State { Idle, Running, Solved, Failed, Cancelled };
+    virtual ~ISearch() = default;
+    virtual void begin(SnapPtr startSnap, uint32_t startFrame, InputMask heldMask, Obs startObs) = 0;
+    virtual State advance(std::function<bool()> const& shouldYield) = 0;
+    virtual void cancel() = 0;
+    virtual std::string const& failure() const = 0;
+    virtual std::vector<Segment> solution() const = 0;
+    virtual std::vector<Segment> bestPartial() const = 0;
+    virtual InputMask heldAtStart() const = 0;
+    virtual uint32_t bestFrame() const = 0;
+    virtual uint32_t solutionFrame() const = 0;
+    virtual Obs const& bestObs() const = 0;
+    virtual uint32_t layer() const = 0;
+    virtual uint32_t beamSize() const = 0;
+    virtual SearchStats const& stats() const = 0;
+    virtual void finalizeDebug() = 0;
+    virtual std::vector<DebugNode> takeDebugNodes() = 0;
+    virtual std::vector<LayerStat> takeLayerStats() = 0;
+};
+
+class BeamSearch : public ISearch {
+public:
 
     BeamSearch(ISimulator& sim, SearchOptions opt);
 
@@ -236,6 +265,86 @@ private:
     std::vector<DebugNode> m_debugNodes;
     std::vector<LayerStat> m_layerStats;
     uint64_t m_debugCounter = 0;
+};
+
+uint64_t stateKey(Obs const& o, InputMask mask, double qx, double qy, double qv);
+
+// Works like a player in practice mode.  It plays forward holding its current choice; when it
+// dies it goes back to the last checkpoint, changes the latest choice it has not tried yet and
+// carries on.  States it has already been in are not explored twice.  If it stays stuck it goes
+// back further, and if it is still stuck it uses shorter steps (finer timing) until it gets past.
+class PracticeSearch : public ISearch {
+public:
+    PracticeSearch(ISimulator& sim, SearchOptions opt);
+
+    void begin(SnapPtr startSnap, uint32_t startFrame, InputMask heldMask, Obs startObs) override;
+    State advance(std::function<bool()> const& shouldYield) override;
+    void cancel() override;
+
+    std::string const& failure() const override { return m_failure; }
+    std::vector<Segment> solution() const override;
+    std::vector<Segment> bestPartial() const override { return m_best; }
+    InputMask heldAtStart() const override { return m_heldAtStart; }
+    uint32_t bestFrame() const override { return m_bestFrame; }
+    uint32_t solutionFrame() const override { return m_solutionFrame; }
+    Obs const& bestObs() const override { return m_bestObs; }
+    uint32_t layer() const override { return static_cast<uint32_t>(m_path.size()); }
+    uint32_t beamSize() const override { return 1; }
+    SearchStats const& stats() const override { return m_stats; }
+    void finalizeDebug() override {}
+    std::vector<DebugNode> takeDebugNodes() override { return std::move(m_debugNodes); }
+    std::vector<LayerStat> takeLayerStats() override { return {}; }
+
+private:
+    struct Choice {
+        uint32_t frame = 0;  // frames elapsed before this choice is played
+        std::vector<InputMask> options;
+        size_t next = 0;     // options[next - 1] is the one being played
+        InputMask mask = 0;
+        uint64_t key = 0;    // state this choice starts from
+        uint32_t step = 4;   // how many frames it is held for
+    };
+    struct Checkpoint {
+        size_t depth = 0;    // taken just before m_path[depth] is played
+        SnapPtr snap;
+    };
+
+    Choice makeChoice(Obs const& o, uint32_t frame, InputMask prev) const;
+    void startPass();
+    void tryNext();
+    void jumpBack();
+    void popChoice(bool forget);
+    void debugRow(Obs const& o, uint32_t frame, InputMask mask, NodeStatus st);
+
+    ISimulator& m_sim;
+    SearchOptions m_opt;
+    State m_state = State::Idle;
+    std::string m_failure;
+
+    SnapPtr m_startSnap;
+    uint32_t m_startFrame = 0;
+    InputMask m_heldAtStart = 0;
+    Obs m_startObs;
+
+    uint32_t m_step = 4;
+    std::vector<Choice> m_path;
+    std::vector<Checkpoint> m_checkpoints;
+    std::unordered_set<uint64_t> m_seen;
+    size_t m_simDepth = 0;     // how many choices of m_path the game has played
+    bool m_needRestore = false;
+
+    std::vector<Segment> m_best;
+    double m_bestScore = 0;
+    uint32_t m_bestFrame = 0;
+    Obs m_bestObs;
+    uint32_t m_solutionFrame = 0;
+    uint32_t m_deathsStuck = 0;   // since the last jump back
+    uint32_t m_passStuck = 0;     // since the last change of step size
+    uint32_t m_sinceBest = 0;     // since the last new best
+    uint32_t m_jumpFrames = 48;
+
+    SearchStats m_stats;
+    std::vector<DebugNode> m_debugNodes;
 };
 
 }  // namespace pf

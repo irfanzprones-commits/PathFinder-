@@ -258,6 +258,15 @@ void LiveSim::restore(SnapPtr const& snap) {
     m_mismatchRun = 0;
 }
 
+// By convention the bridge's last restore method is its most complete one.
+bool LiveSim::useFullRewind() {
+    uint32_t const last = std::max<uint32_t>(1, m_bridge.restoreMethods()) - 1;
+    if (m_method == last) return false;
+    m_method = last;
+    m_notes.push_back("Using restore method \"" + m_bridge.restoreMethodName(last) + "\" from now on");
+    return true;
+}
+
 void LiveSim::onSlice() {
     if (!m_pendingValid) return;
     m_pendingValid = false;

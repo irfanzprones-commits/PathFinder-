@@ -23,6 +23,8 @@ int64_t quant(double v, double step) {
     return static_cast<int64_t>(std::floor(v / step));
 }
 
+}  // namespace
+
 uint64_t stateKey(Obs const& o, InputMask mask, double qx, double qy, double qv) {
     uint64_t flags = static_cast<uint64_t>(o.mode) | (static_cast<uint64_t>(o.flipped) << 8) |
                      (static_cast<uint64_t>(o.onGround) << 9) | (static_cast<uint64_t>(o.dual) << 10) |
@@ -36,8 +38,6 @@ uint64_t stateKey(Obs const& o, InputMask mask, double qx, double qy, double qv)
     h = mixKey(h, flags);
     return h;
 }
-
-}  // namespace
 
 const char* nodeStatusName(NodeStatus s) {
     switch (s) {

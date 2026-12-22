@@ -47,7 +47,7 @@ Default hotkeys (all rebindable in the mod's settings; on mobile use the **Auto-
 | **F9** | Generate a path from the start of the level |
 | **Shift+F9** | Cancel a running job, or stop a recording / replay |
 
-**Control panel:** Record, Replay, Generate, Verify; "Generate from frame" (keep the clicks before that frame and let the search take over — `=end` fills in the end of the current macro, which is how you finish a level you started by hand); the search preset (Quick / Balanced / Thorough); the debug-CSV switch; Edit clicks, Macros, Settings; buttons that open the debug and macro folders.
+**Control panel:** Record, Replay, Generate, Verify; "Generate from frame" (keep the clicks before that frame and let the search take over — `=end` fills in the end of the current macro, which is how you finish a level you started by hand); the search mode (Fast / Deep); the debug-CSV switch; Edit clicks, Macros, Settings; buttons that open the debug and macro folders.
 
 **Typical flows**
 
@@ -94,7 +94,7 @@ frame,sub,button,down,player2
 
 All in the mod's settings page. The ones you will touch:
 
-* **Search preset**, **Frames per decision**, **Candidate paths** — speed versus how hard a route the search can find. Snapshots are whole game checkpoints, so *Candidate paths* costs memory: on big levels start with Quick.
+* **Search mode** — Fast (default) works like practice mode: play forward, rewind only after a death, use finer timing where it gets stuck. Deep is the older beam search: much slower and uses more memory, for when Fast cannot get through. *Candidate paths* and *Widening rounds* only affect Deep.
 * **Verify the result** / **Repair rounds** — play the result back and repair it.
 * **Time per screen frame (ms)** — how long the search may block each drawn frame.
 * **Keep partial results**, **Replay after generating**, **Mute while generating**.

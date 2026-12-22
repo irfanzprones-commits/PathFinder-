@@ -21,7 +21,7 @@ inline std::string text(char const* key) {
     return geode::Mod::get()->getSettingValue<std::string>(key);
 }
 
-enum class Preset { Quick, Balanced, Thorough };
+enum class Preset { Fast, Deep };
 
 Preset preset();
 char const* presetName(Preset p);
