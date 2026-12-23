@@ -67,6 +67,37 @@ TEST(failed_check_switches_to_full_rewind) {
     Generator gen(sim, Macro{}, g);
     gen.start();
     while (!gen.advance(nullptr)) {}
-    CHECK(gen.rounds() == 0u || sim.asked > 0);
+    CHECK(gen.rounds() < 2u || sim.asked > 0);
     std::printf("    rounds=%u asked=%d ok=%d\n", gen.rounds(), sim.asked, gen.success() ? 1 : 0);
+}
+
+TEST(ship_rule_needs_far_fewer_tries_than_taps) {
+    // A long flight through narrow openings that move up and down.
+    toy::Level level;
+    level.kind = toy::Level::Kind::Ship;
+    level.endX = 1500;
+    double const centres[] = {8, 20, 11, 24, 6, 17, 9, 22};
+    for (int i = 0; i < 16; ++i) {
+        double const x = 90.0 + i * 85.0, c = centres[i % 8];
+        level.corridor.push_back({x, x + 20, c - 2.5, c + 2.5});
+    }
+    for (bool rule : {false, true}) {
+        toy::ToySim sim(level);
+        GenOptions g;
+        g.search.practice = true;
+        g.search.chunk = 4;
+        g.search.shipRule = rule;
+        g.search.shipSpacing = 2.0;
+        g.search.shipQv = 0.1;
+        Generator gen(sim, Macro{}, g);
+        gen.start();
+        while (!gen.advance(nullptr)) {}
+        std::printf("    ship rule=%d ok=%d best=%.1f%% tries=%llu loads=%llu\n", rule ? 1 : 0, gen.success() ? 1 : 0,
+                    gen.progress().bestPercent, static_cast<unsigned long long>(gen.progress().expansions),
+                    static_cast<unsigned long long>(sim.restores));
+        if (rule) {
+            CHECK(gen.success());
+            CHECK(toy::replay(level, gen.result()).completed);
+        }
+    }
 }

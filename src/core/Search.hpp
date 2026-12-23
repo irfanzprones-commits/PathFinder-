@@ -48,6 +48,11 @@ struct SearchOptions {
     // true = "practice mode" search (PracticeSearch): play forward, rewind only after a death.
     // false = the older, much slower beam search.  `chunk` is the first step size for both.
     bool practice = false;
+    // Ship rule (practice search): pick a flight height for a short stretch and steer to it.
+    bool shipRule = true;
+    uint32_t shipSegment = 32;     // frames flown towards one height
+    double shipSpacing = 20.0;     // distance between the heights tried (a block is 30)
+    double shipQv = 1.0;           // vertical speeds closer than this count as the same state
     uint32_t chunk = 3;            // frames per decision (1 = every frame can toggle the input)
     uint32_t beamWidth = 64;       // survivors kept per layer
     uint32_t perBucket = 2;        // max survivors that look alike (same quantised state)
@@ -132,6 +137,9 @@ struct SearchStats {
     uint32_t layers = 0;      // deepest layer reached
     uint32_t beamWidth = 0;   // current (possibly widened) width
     uint32_t stepSize = 0;    // practice search: frames per decision in the current pass
+    bool ship = false;        // the latest choice used the ship rule
+    uint32_t drifts = 0;      // rewinds after which the player was not where it had been
+    uint64_t skipped = 0;     // ship heights not flown: they would press exactly like an earlier one
 };
 
 // Turns "the held mask changes at these frames" into press/release actions.
@@ -296,22 +304,40 @@ public:
     std::vector<LayerStat> takeLayerStats() override { return {}; }
 
 private:
+    // What the ship rule saw and did at one of its decisions.
+    struct Tick {
+        double y = 0, vy = 0;
+        bool flipped = false;
+        InputMask mask = 0;
+    };
     struct Choice {
         uint32_t frame = 0;  // frames elapsed before this choice is played
         std::vector<InputMask> options;
         size_t next = 0;     // options[next - 1] is the one being played
         InputMask mask = 0;
         uint64_t key = 0;    // state this choice starts from
-        uint32_t step = 4;   // how many frames it is held for
+        uint32_t step = 4;   // how many frames it is held for (ship: at most)
+        uint32_t len = 0;    // how many frames were really played
+        std::vector<Segment> inputs;  // what was pressed, for playing it again
+        bool ship = false;
+        std::vector<double> targets;  // ship: flight heights to try instead of `options`
+        std::vector<std::vector<Tick>> flown;  // ship: the flights already tried from here
+        uint32_t tick = 4;   // ship: frames between steering decisions
+        double vy = 0;       // vertical movement per frame when the choice starts
+        Obs start;
+        size_t count() const { return ship ? targets.size() : options.size(); }
     };
     struct Checkpoint {
         size_t depth = 0;    // taken just before m_path[depth] is played
         SnapPtr snap;
     };
 
-    Choice makeChoice(Obs const& o, uint32_t frame, InputMask prev) const;
+    Choice makeChoice(Obs const& o, uint32_t frame, InputMask prev, double vy) const;
     void startPass();
     void tryNext();
+    Obs play(Choice& c, bool again);
+    static InputMask steer(double target, double y, double vy, bool flipped);
+    static bool sameAsEarlier(Choice const& c, double target);
     void jumpBack();
     void popChoice(bool forget);
     void debugRow(Obs const& o, uint32_t frame, InputMask mask, NodeStatus st);
@@ -325,6 +351,9 @@ private:
     uint32_t m_startFrame = 0;
     InputMask m_heldAtStart = 0;
     Obs m_startObs;
+    double m_vy = 0;            // vertical movement per frame after the last play()
+    uint32_t m_shipLevel = 0;   // 0 = ship rule, 1 = finer ship rule, 2 = taps like everything else
+    uint32_t m_shipStuck = 0;
 
     uint32_t m_step = 4;
     std::vector<Choice> m_path;

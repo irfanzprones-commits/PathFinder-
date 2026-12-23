@@ -1,3 +1,14 @@
+# v0.3.1
+
+* Ship rule: a height that would press exactly like an earlier flight from the same spot is skipped.
+
+# v0.3.0
+
+* **Ship rule** (Fast mode): picks a flight height for a short stretch and steers to it, instead of trying single taps.
+* The exact vertical speed is put back after loading a checkpoint.
+* The log counts rewinds that did not land where they should.
+* The slower full rewind now waits until the second failed check.
+
 # v0.2.1
 
 * If the final check fails, later rewinds use the practice-style respawn, which resets the level before loading the checkpoint.

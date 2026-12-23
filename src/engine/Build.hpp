@@ -3,6 +3,6 @@
 
 namespace apf {
 
-inline constexpr char kBuild[] = "v0.2.1 (full rewind after a failed check)";
+inline constexpr char kBuild[] = "v0.3.1 (ship rule skips repeat flights)";
 
 }  // namespace apf

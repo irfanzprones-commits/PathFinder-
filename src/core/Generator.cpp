@@ -107,6 +107,7 @@ SearchOptions Generator::searchOptionsForRound() const {
     double growth = 1.0 + 0.5 * static_cast<double>(m_round);
     o.beamWidth = std::min<uint32_t>(o.maxBeamWidth, static_cast<uint32_t>(o.beamWidth * growth));
     // The practice search has no randomness: after a failed check, use finer timing instead.
+    if (o.practice) o.shipSegment -= 8 * std::min<uint32_t>(m_round, 2);  // fly a different path this time
     if (o.practice) o.chunk = std::max<uint32_t>(1, o.chunk >> std::min<uint32_t>(m_round, 2));
     return o;
 }
@@ -163,6 +164,7 @@ void Generator::absorbSearch() {
     m_totals.restores += s.restores;
     m_totals.saves += s.saves;
     m_totals.restarts += s.restarts;
+    if (s.drifts) note("Rewinds that did not land where they should: " + std::to_string(s.drifts));
     m_totals.layers = std::max(m_totals.layers, s.layers);
     m_totals.beamWidth = s.beamWidth;
     if (m_search->bestObs().percent > m_bestPercent) {
@@ -257,7 +259,7 @@ void Generator::repair(uint32_t d, char const* why) {
     }
     ++m_round;
     // A failed check can mean a rewind left an orb, pad or trigger used up: reset everything from now on.
-    if (m_sim.useFullRewind()) note("The check failed, so rewinds now reset the whole level first (slower)");
+    if (m_round >= 2 && m_sim.useFullRewind()) note("The check failed, so rewinds now reset the whole level first (slower)");
     uint32_t back = m_opt.repairBackFrames << std::min<uint32_t>(m_round - 1, 5);
     uint32_t s = d > back ? d - back : 0;
     s = std::max(s, m_userStart);
@@ -309,6 +311,7 @@ GenProgress Generator::progress() const {
         p.restarts += m_search->stats().restarts;
         p.beamWidth = m_search->stats().beamWidth;
         p.stepSize = m_search->stats().stepSize;
+        p.ship = m_search->stats().ship;
         p.percent = m_search->bestObs().percent;
         p.bestPercent = std::max(p.bestPercent, m_search->bestObs().percent);
     }

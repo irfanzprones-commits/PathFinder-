@@ -41,6 +41,7 @@ struct GenProgress {
     uint32_t beamWidth = 0;
     uint64_t expansions = 0;
     uint32_t restarts = 0;
+    bool ship = false;
     uint32_t stepSize = 0;  // practice search only (0 = beam search)
 };
 

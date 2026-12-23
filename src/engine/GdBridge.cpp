@@ -35,6 +35,7 @@ struct GdSnap {
     CheckpointObject* checkpoint = nullptr;
     uint64_t seed = 0;
     PlayerPos p1, p2;
+    double yVel1 = 0, yVel2 = 0;
     pf::InputMask held = 0;
 
     GdSnap() = default;
@@ -135,6 +136,8 @@ pf::SnapPtr GdBridge::saveState() {
     snap->p1 = positionOf(pl->m_player1);
     snap->p2 = positionOf(pl->m_player2);
     snap->held = Engine::actualMask(pl);
+    if (pl->m_player1) snap->yVel1 = pl->m_player1->m_yVelocity;
+    if (pl->m_player2) snap->yVel2 = pl->m_player2->m_yVelocity;
     return snap;
 }
 
@@ -209,6 +212,9 @@ void GdBridge::restoreState(pf::SnapPtr const& snap, uint32_t method) {
     pl->m_queuedButtons.clear();  // clicks queued for the abandoned future
     pl->m_extraDelta = 0.0;
     pl->m_randomSeed = s->seed;
+    // A ship is all momentum: put the exact vertical speed back in case the loader rounded it.
+    if (pl->m_player1) pl->m_player1->m_yVelocity = s->yVel1;
+    if (pl->m_player2) pl->m_player2->m_yVelocity = s->yVel2;
 }
 
 void GdBridge::setProgress(uint64_t progress) {
