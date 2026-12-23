@@ -21,6 +21,12 @@ struct Gap {
     double x0, x1, lo, hi;  // ship: while x in [x0, x1) y must stay inside [lo, hi]
 };
 
+// A stretch of a ship level behind a portal: mini ship (quicker) and/or upside-down gravity.
+struct Zone {
+    double x0, x1;
+    bool mini, flipped;
+};
+
 struct Level {
     enum class Kind { Cube, Ship, Platformer } kind = Kind::Cube;
     double endX = 600.0;
@@ -28,6 +34,9 @@ struct Level {
     double jump = 1.0;
     double gravity = 0.0667;  // a jump lasts ~30 frames and peaks at ~7.5
     double ceiling = 30.0;    // ship
+    double thrust = 0.05;     // ship: change of vertical speed per frame
+    double vmax = 0.6;        // ship: top vertical speed
+    std::vector<Zone> zones;  // ship
     std::vector<Spike> spikes;
     std::vector<Gap> corridor;
 
@@ -94,7 +103,9 @@ public:
         o.yVel = m_s.yVel;
         o.percent = std::min(100.0, 100.0 * m_s.x / m_lvl.endX);
         o.speed = 1.0;
-        o.size = 1.f;
+        Zone const z = zoneAt(m_s.x);
+        o.size = z.mini ? 0.6f : 1.f;
+        o.flipped = z.flipped;
         o.mode = m_lvl.kind == Level::Kind::Ship ? 1 : 0;
         o.onGround = m_s.onGround;
         o.held = m_s.held;
@@ -118,6 +129,11 @@ public:
     std::string errorMessage() const override { return failed() ? "toy sim exploded" : ""; }
 
 private:
+    Zone zoneAt(double x) const {
+        for (auto const& z : m_lvl.zones)
+            if (x >= z.x0 && x < z.x1) return z;
+        return Zone{0, 0, false, false};
+    }
     bool hiddenActive() const { return m_lvl.hidden && (m_clean || m_learned); }
 
     void physics(pf::InputMask mask) {
@@ -149,8 +165,10 @@ private:
                 break;
             }
             case Level::Kind::Ship: {
-                const double up = 0.05, down = 0.05, vmax = 0.6;
-                s.yVel = std::clamp(s.yVel + (hold ? up : -down), -vmax, vmax);
+                Zone const z = zoneAt(s.x);
+                double const a = m_lvl.thrust * (z.mini ? 1.6 : 1.0);
+                double const top = m_lvl.vmax * (z.mini ? 1.25 : 1.0);
+                s.yVel = std::clamp(s.yVel + (hold != z.flipped ? a : -a), -top, top);
                 s.y += s.yVel;
                 if (s.y < 0) {
                     s.y = 0;
@@ -232,6 +250,48 @@ inline Level platformerLevel() {
     l.endX = 120;
     l.spikes = {{50, 4, 3}};
     return l;
+}
+
+// A ship level built around a random flight, so there is always a way through: gates every
+// `period` frames, `margin` above and below where that flight went.  Zones are kept from `shape`.
+inline Level randomShip(uint32_t seed, Level shape, double period, double margin) {
+    uint64_t r = 0x9E3779B97F4A7C15ULL * (seed + 1);
+    auto next = [&]() {
+        r ^= r >> 12;
+        r ^= r << 25;
+        r ^= r >> 27;
+        return static_cast<uint32_t>((r * 0x2545F4914F6CDD1DULL) >> 32);
+    };
+    shape.kind = Level::Kind::Ship;
+    shape.corridor.clear();
+    shape.endX = 1400;
+    ToySim sim(shape);
+    sim.resetToStart();
+    std::vector<double> ys;
+    bool hold = true;
+    uint32_t left = 0;
+    for (int f = 0; f < 1400; ++f) {
+        if (left == 0) {
+            hold = !hold;
+            left = 3 + next() % 30;
+        }
+        --left;
+        bool const flipped = sim.observe().flipped;
+        double const y = sim.state().y;
+        bool h = hold;
+        if (y > shape.ceiling * 0.8) h = flipped;
+        if (y < shape.ceiling * 0.2) h = !flipped;
+        ys.push_back(sim.step(h ? pf::maskBit(pf::Button::Jump) : 0).y);
+    }
+    for (double x = 80; x + 20 < 1350; x += period + next() % 20) {
+        double lo = 1e9, hi = -1e9;
+        for (int f = static_cast<int>(x) - 1; f < static_cast<int>(x) + 16; ++f) {
+            lo = std::min(lo, ys[f]);
+            hi = std::max(hi, ys[f]);
+        }
+        shape.corridor.push_back({x, x + 15, lo - margin, hi + margin});
+    }
+    return shape;
 }
 
 // Deterministic pseudo random but always solvable: obstacles at least 45 frames apart, each of

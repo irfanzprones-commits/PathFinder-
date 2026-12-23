@@ -9,4 +9,6 @@ Finds the clicks for you. Press **F9** in a level and the mod searches for a pat
 
 Hotkeys (rebindable): **F6** panel, **F7** record, **F8** replay, **F9** generate, **Shift+F9** cancel. On mobile use the *Auto-PF* button in the pause menu.
 
+Ship sections can be flown by looking two steps ahead (hold or release) before committing; see the **Ship method** setting.
+
 **Early version:** it has not been tested in the game yet. Please report what breaks.

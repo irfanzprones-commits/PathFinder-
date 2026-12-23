@@ -11,6 +11,7 @@ constexpr uint32_t kDeathsBeforeFinerSteps = 600;
 constexpr uint32_t kDeathsBeforeGivingUp = 30000;
 constexpr uint32_t kFramesPerCheckpoint = 24;
 constexpr uint32_t kShipDeathsBeforeFiner = 1500;
+constexpr uint32_t kShipDeathsBeforeLookahead = 300;  // ShipLook::WhenStuck
 constexpr uint32_t kShipDeathsBeforeTaps = 5000;
 constexpr double kShipLookAhead = 16.0;  // frames; larger = gentler steering
 }  // namespace
@@ -41,6 +42,16 @@ void PracticeSearch::cancel() {
     if (m_state == State::Running) m_state = State::Cancelled;
 }
 
+PracticeSearch::ShipPlan PracticeSearch::shipPlan() const {
+    ShipPlan plans[4];
+    uint32_t n = 0;
+    if (m_opt.shipLookahead == ShipLook::Always) plans[n++] = ShipPlan::Lookahead;
+    if (m_opt.shipRule) plans[n++] = ShipPlan::Rule;
+    if (m_opt.shipLookahead == ShipLook::WhenStuck) plans[n++] = ShipPlan::Lookahead;
+    if (m_opt.shipRule) plans[n++] = ShipPlan::FineRule;
+    return m_shipLevel < n ? plans[m_shipLevel] : ShipPlan::Taps;
+}
+
 // The order matters: the first option is what gets played when nothing is wrong.
 PracticeSearch::Choice PracticeSearch::makeChoice(Obs const& o, uint32_t frame, InputMask prev, double vy) const {
     Choice c;
@@ -55,14 +66,23 @@ PracticeSearch::Choice PracticeSearch::makeChoice(Obs const& o, uint32_t frame, 
     // Ship, wave and robot are steered by holding, so they keep doing what they were doing.
     // Everything else is tapped, so it lets go unless that dies.
     bool const holds = o.mode == 1 || o.mode == 4 || o.mode == 5;
-    if (o.mode == 1 && m_opt.shipRule && m_shipLevel < 2 && !m_opt.platformer && m_opt.allowed.empty()) {
+    bool const ship = o.mode == 1 && !m_opt.platformer && m_opt.allowed.empty();
+    ShipPlan const plan = shipPlan();
+    if (ship && plan == ShipPlan::Lookahead) {
+        c.look = true;
+        c.step = std::max(m_opt.shipSegment, m_opt.lookMinSegment);
+        resetBranches(c, prev);
+        return c;
+    }
+    if (ship && (plan == ShipPlan::Rule || plan == ShipPlan::FineRule)) {
+        uint32_t const rule = plan == ShipPlan::FineRule ? 1 : 0;
         c.ship = true;
-        c.step = std::max<uint32_t>(4, m_opt.shipSegment >> m_shipLevel);
-        c.tick = m_shipLevel == 0 ? 4 : 2;
+        c.step = std::max<uint32_t>(4, m_opt.shipSegment >> rule);
+        c.tick = rule == 0 ? 4 : 2;
         // Keep flying at the same height if possible, then try further and further away.
         double base = o.y;
         if (!m_path.empty() && m_path.back().ship) base = m_path.back().targets[m_path.back().next - 1];
-        double const s = m_opt.shipSpacing / (m_shipLevel + 1);
+        double const s = m_opt.shipSpacing / (rule + 1);
         for (double k : {0.0, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0, 6.0, -6.0}) c.targets.push_back(base + k * s);
         return c;
     }
@@ -87,7 +107,8 @@ void PracticeSearch::startPass() {
     m_seen.clear();
     m_simDepth = 0;
     m_needRestore = true;
-    m_deathsStuck = m_passStuck = m_sinceBest = m_shipStuck = 0;
+    m_at.reset();
+    m_deathsStuck = m_passStuck = m_sinceBest = m_shipStuck = m_arcStuck = 0;
     m_jumpFrames = 48;
 }
 
@@ -148,6 +169,7 @@ bool PracticeSearch::sameAsEarlier(Choice const& c, double target) {
 
 // Plays one choice.  `again` repeats exactly what was pressed the first time.
 Obs PracticeSearch::play(Choice& c, bool again) {
+    m_at.reset();
     Obs o = c.start;
     double vy = c.vy, lastY = c.start.y;
     InputMask mask = 0;
@@ -182,25 +204,93 @@ Obs PracticeSearch::play(Choice& c, bool again) {
     return o;
 }
 
+void PracticeSearch::goTo(SnapPtr const& snap) {
+    if (m_at == snap) return;  // already there: no checkpoint load needed
+    m_sim.restore(snap);
+    ++m_stats.restores;
+    m_at = snap;
+}
+
+// Every option here has been tried: this spot is a dead end, go back one choice.
+void PracticeSearch::deadEnd() {
+    Choice const& tip = m_path.back();
+    if (m_path.size() > 1) {
+        popChoice(false);
+        m_needRestore = true;
+    } else if (tip.ship || tip.look) {
+        ++m_shipLevel;
+        startPass();
+    } else if (m_step > 1) {
+        m_step /= 2;
+        startPass();
+    } else {
+        m_failure = "Every timing I tried dies, even frame by frame";
+        m_state = State::Failed;
+    }
+}
+
+void PracticeSearch::solved(Obs const& o, uint32_t frame, InputMask mask) {
+    m_solutionFrame = frame;
+    m_state = State::Solved;
+    m_bestObs = o;
+    m_bestFrame = frame;
+    debugRow(o, frame, mask, NodeStatus::Solution);
+}
+
+// `here` is a checkpoint of exactly this state when the caller already has one.
+void PracticeSearch::accept(Obs const& o, uint32_t frame, InputMask mask, uint64_t key, SnapPtr const& here) {
+    debugRow(o, frame, mask, NodeStatus::Kept);
+
+    double const score = m_opt.platformer ? o.x : static_cast<double>(frame);
+    if (score > m_bestScore) {
+        m_bestScore = score;
+        m_bestFrame = frame;
+        m_bestObs = o;
+        m_best = solution();
+        m_deathsStuck = m_passStuck = m_sinceBest = m_shipStuck = m_arcStuck = 0;
+        m_jumpFrames = 48;
+        m_step = m_stats.stepSize = m_opt.chunk;  // past the hard part: back to fast steps
+        m_shipLevel = 0;
+    }
+
+    if (frame >= m_opt.maxFrames) {
+        m_failure = "Reached the frame limit without finishing the level";
+        m_state = State::Failed;
+        return;
+    }
+
+    Choice nextChoice = makeChoice(o, frame, mask, m_vy);
+    nextChoice.key = key;
+    bool const look = nextChoice.look;
+    m_path.push_back(std::move(nextChoice));
+    ++m_stats.layers;
+    size_t const depth = m_path.size() - 1;
+    if (here) {
+        m_checkpoints.push_back(Checkpoint{depth, here});
+    } else if (look || frame >= m_path[m_checkpoints.back().depth].frame + kFramesPerCheckpoint) {
+        // the lookahead flies several arcs from the same spot, so it always needs one here
+        SnapPtr snap = m_sim.save();
+        if (!snap && look) {
+            m_failure = "The game could not create a checkpoint during the ship lookahead";
+            m_state = State::Failed;
+            return;
+        }
+        m_at = snap;
+        m_checkpoints.push_back(Checkpoint{depth, std::move(snap)});
+        ++m_stats.saves;
+    }
+}
+
 // Try one choice (or repeat one on the way back from the last checkpoint).
 void PracticeSearch::tryNext() {
     size_t const tip = m_path.size() - 1;
+    if (m_path[tip].look) {
+        tryLook();
+        return;
+    }
 
-    // Every option here has been tried: this spot is a dead end, go back one choice.
     if (m_path[tip].next >= m_path[tip].count()) {
-        if (tip > 0) {
-            popChoice(false);
-            m_needRestore = true;
-        } else if (m_path[tip].ship) {
-            ++m_shipLevel;
-            startPass();
-        } else if (m_step > 1) {
-            m_step /= 2;
-            startPass();
-        } else {
-            m_failure = "Every timing I tried dies, even frame by frame";
-            m_state = State::Failed;
-        }
+        deadEnd();
         return;
     }
 
@@ -215,6 +305,7 @@ void PracticeSearch::tryNext() {
         Checkpoint const& cp = m_checkpoints.back();
         m_sim.restore(cp.snap);
         ++m_stats.restores;
+        m_at = cp.snap;
         m_simDepth = cp.depth;
         m_needRestore = false;
         return;
@@ -242,22 +333,20 @@ void PracticeSearch::tryNext() {
     }
     ++m_stats.expansions;
     m_stats.ship = c.ship;
+    m_stats.look = false;
     uint32_t const frame = c.frame + c.len;
     InputMask const mask = c.mask;
 
     if (o.completed) {
-        m_solutionFrame = frame;
-        m_state = State::Solved;
-        m_bestObs = o;
-        m_bestFrame = frame;
-        debugRow(o, frame, mask, NodeStatus::Solution);
+        solved(o, frame, mask);
         return;
     }
 
     uint64_t key = 0;
+    ShipPlan const now = shipPlan();
+    uint32_t const fine = now == ShipPlan::FineRule ? 1 : now == ShipPlan::Taps ? 2 : 0;
     if (!o.dead) {
-        key = c.ship ? stateKey(o, 0, m_opt.fx * 4, m_opt.shipSpacing / (4 * (m_shipLevel + 1)),
-                                m_opt.shipQv / (m_shipLevel + 1))
+        key = c.ship ? stateKey(o, 0, m_opt.fx * 4, m_opt.shipSpacing / (4 * (fine + 1)), m_opt.shipQv / (fine + 1))
                      : stateKey(o, mask, m_opt.fx * m_step, m_opt.fy * m_step, m_opt.fv * m_step);
     }
     if (o.dead || !m_seen.insert(key).second) {
@@ -269,8 +358,11 @@ void PracticeSearch::tryNext() {
         } else if (c.ship) {
             // No jumping back here: trying every height once cannot go round in circles.
             ++m_shipStuck;
-            if ((m_shipLevel == 0 && m_shipStuck >= kShipDeathsBeforeFiner) ||
-                (m_shipLevel == 1 && m_shipStuck >= kShipDeathsBeforeTaps)) {
+            ShipPlan const plan = shipPlan();
+            uint32_t const limit = m_opt.shipLookahead == ShipLook::WhenStuck ? kShipDeathsBeforeLookahead
+                                                                              : kShipDeathsBeforeFiner;
+            if ((plan == ShipPlan::Rule && m_shipStuck >= limit) ||
+                (plan == ShipPlan::FineRule && m_shipStuck >= kShipDeathsBeforeTaps)) {
                 ++m_shipLevel;
                 m_jumpFrames = 96;
                 jumpBack();
@@ -286,37 +378,8 @@ void PracticeSearch::tryNext() {
         }
         return;
     }
-    debugRow(o, frame, mask, NodeStatus::Kept);
-
-    double const score = m_opt.platformer ? o.x : static_cast<double>(frame);
-    bool const newBest = score > m_bestScore;
-    if (newBest) {
-        m_bestScore = score;
-        m_bestFrame = frame;
-        m_bestObs = o;
-        m_best = solution();
-        m_deathsStuck = m_passStuck = m_sinceBest = m_shipStuck = 0;
-        m_jumpFrames = 48;
-        m_step = m_stats.stepSize = m_opt.chunk;  // past the hard part: back to fast steps
-        m_shipLevel = 0;
-    }
-
-    if (frame >= m_opt.maxFrames) {
-        m_failure = "Reached the frame limit without finishing the level";
-        m_state = State::Failed;
-        return;
-    }
-
-    Choice nextChoice = makeChoice(o, frame, mask, m_vy);
-    nextChoice.key = key;
-    m_path.push_back(std::move(nextChoice));
     ++m_simDepth;
-    ++m_stats.layers;
-    size_t const depth = m_path.size() - 1;
-    if (frame >= m_path[m_checkpoints.back().depth].frame + kFramesPerCheckpoint) {
-        m_checkpoints.push_back(Checkpoint{depth, m_sim.save()});
-        ++m_stats.saves;
-    }
+    accept(o, frame, mask, key, nullptr);
 }
 
 PracticeSearch::State PracticeSearch::advance(std::function<bool()> const& shouldYield) {

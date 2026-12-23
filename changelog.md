@@ -1,3 +1,9 @@
+# v0.4.0
+
+* **Ship lookahead** (Fast mode): before committing, flies the four hold / release pairs two stretches ahead in the real game, commits only the first, and comes back for the runner-up if that leads nowhere. A stretch is halved (32, 16, 8, 4 frames) where nothing works out.
+* New setting **Ship method**: **Auto** (default: the v0.3 height rule, with the lookahead where that keeps dying), **Lookahead** (always), **Heights** (v0.3 behaviour).
+* The debug tables show where the lookahead flights died, and the log and summary count them.
+
 # v0.3.1
 
 * Ship rule: a height that would press exactly like an earlier flight from the same spot is skipped.

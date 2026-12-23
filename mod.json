@@ -8,7 +8,7 @@
 	},
 	"id": "autopf.autopathfinder",
 	"name": "Auto Pathfinder",
-	"version": "v0.3.1",
+	"version": "v0.4.0",
 	"developer": "autopf",
 	"description": "Finds the clicks for you: generate, record, replay, edit and export macros as CSV.",
 	"tags": ["gameplay", "utility"],
@@ -81,6 +81,13 @@
 			"description": "Fast plays the level like practice mode: go forward, and rewind only after dying. Deep tries many paths at once and is much slower; use it only if Fast gets stuck.",
 			"default": "Fast",
 			"one-of": ["Fast", "Deep"]
+		},
+		"gen-ship-method": {
+			"type": "string",
+			"name": "Ship method",
+			"description": "Fast mode only. Auto flies to chosen heights and, where that keeps dying, looks two steps ahead (hold or release). Lookahead does that for every ship decision: often 10 times more checkpoint loads or worse. Heights is the v0.3 behaviour.",
+			"default": "Auto",
+			"one-of": ["Auto", "Lookahead", "Heights"]
 		},
 		"gen-chunk": {
 			"type": "int",
