@@ -138,6 +138,8 @@ public:
         jitterActive = restoreJitter != 0.0;
     }
 
+    uint32_t preferred = 0;
+    uint32_t preferredRestoreMethod() override { return preferred; }
     uint32_t restoreMethods() const override { return methods; }
     std::string restoreMethodName(uint32_t m) const override { return "toy-" + std::to_string(m); }
 

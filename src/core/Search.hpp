@@ -44,13 +44,6 @@ public:
     virtual std::string errorMessage() const { return {}; }
 };
 
-// Ship lookahead: try hold and release two stretches ahead before committing (Lookahead.cpp).
-enum class ShipLook : uint8_t {
-    Off,        // ship rule only
-    WhenStuck,  // ship rule, and the lookahead where that keeps dying
-    Always,     // lookahead first, the ship rule only if that stays stuck
-};
-
 struct SearchOptions {
     // true = "practice mode" search (PracticeSearch): play forward, rewind only after a death.
     // false = the older, much slower beam search.  `chunk` is the first step size for both.
@@ -60,8 +53,17 @@ struct SearchOptions {
     uint32_t shipSegment = 32;     // frames flown towards one height
     double shipSpacing = 20.0;     // distance between the heights tried (a block is 30)
     double shipQv = 1.0;           // vertical speeds closer than this count as the same state
-    ShipLook shipLookahead = ShipLook::Off;  // practice search only; stretches of shipSegment frames
-    uint32_t lookMinSegment = 4;   // shortest stretch the lookahead halves down to
+    // Wave rule (practice search): pick a height and click as often as it takes to stay on it,
+    // deciding every single frame.  Each choice offers relaxed flights (fewer clicks) first and
+    // then short, exact ones.  Falls back to frame-by-frame taps if that gets stuck.
+    bool waveRule = true;
+    uint32_t waveSegment = 12;     // frames of a relaxed flight (an exact one is half as long)
+    double waveSpacing = 6.0;      // distance between the heights tried
+    double waveBand = 2.0;         // relaxed flights: how far off the height before switching
+    // Dash rule (practice search): while dashing, the choice is when to let go.
+    bool dashRule = true;
+    uint32_t maxDashFrames = 960;  // longest dash that is tried out in one go
+    uint32_t maxReleases = 96;     // let-go moments tried per dash
     uint32_t chunk = 3;            // frames per decision (1 = every frame can toggle the input)
     uint32_t beamWidth = 64;       // survivors kept per layer
     uint32_t perBucket = 2;        // max survivors that look alike (same quantised state)
@@ -149,10 +151,6 @@ struct SearchStats {
     bool ship = false;        // the latest choice used the ship rule
     uint32_t drifts = 0;      // rewinds after which the player was not where it had been
     uint64_t skipped = 0;     // ship heights not flown: they would press exactly like an earlier one
-    bool look = false;        // the latest choice used the ship lookahead
-    uint64_t arcs = 0;        // ship lookahead: stretches flown to see what happens
-    uint64_t arcDeaths = 0;   // ... of which died
-    uint64_t shrinks = 0;     // ... times nothing worked out and the stretch was halved
 };
 
 // Turns "the held mask changes at these frames" into press/release actions.
@@ -276,6 +274,7 @@ private:
     uint32_t m_layer = 0;
     uint32_t m_width = 0;
     uint32_t m_rootRestarts = 0;
+    uint32_t m_restartBase = 0;  // backtracks made before the latest change of step size
     bool m_exhausted = false;
     uint32_t m_nextId = 1;
     uint64_t m_rng = 1;
@@ -317,22 +316,25 @@ public:
     std::vector<LayerStat> takeLayerStats() override { return {}; }
 
 private:
-    // What the ship rule saw and did at one of its decisions.
+    // How one choice is played: hold a button set, steer to a height, or ride a dash.
+    enum class Rule : uint8_t { Taps, Ship, Wave, Dash };
+    // What a flight rule saw and did at one of its decisions.
     struct Tick {
         double y = 0, vy = 0;
         bool flipped = false;
         InputMask mask = 0;
+        InputMask prev = 0;  // what was held going into the decision
     };
-    // Ship lookahead: one first stretch (hold or release) and what can follow it.
-    struct Branch {
-        InputMask mask = 0;
-        bool played = false, dead = false, taken = false;
-        uint32_t len = 0;    // frames of the first stretch
-        Obs end;             // state after it
-        double vy = 0;       // vertical movement per frame there
-        SnapPtr snap;        // checkpoint of that state
-        int follows = 0;     // second stretches flown (0..2)
-        int alive = 0;       // ... that survived
+    // A flight towards one height (ship and wave).
+    struct Aim {
+        double y = 0;
+        double band = 0;      // wave: dead zone around the height
+        uint32_t frames = 0;  // at most this long
+    };
+    // One flight that was actually flown: its decisions and how long it lasted.
+    struct Flight {
+        std::vector<Tick> ticks;
+        uint32_t frames = 0, limit = 0;
     };
     struct Choice {
         uint32_t frame = 0;  // frames elapsed before this choice is played
@@ -342,16 +344,20 @@ private:
         uint64_t key = 0;    // state this choice starts from
         uint32_t step = 4;   // how many frames it is held for (ship: at most)
         uint32_t len = 0;    // how many frames were really played
+        InputMask prev = 0;  // buttons held when the choice starts
         std::vector<Segment> inputs;  // what was pressed, for playing it again
-        bool ship = false;
-        std::vector<double> targets;  // ship: flight heights to try instead of `options`
-        std::vector<std::vector<Tick>> flown;  // ship: the flights already tried from here
-        uint32_t tick = 4;   // ship: frames between steering decisions
+        Rule rule = Rule::Taps;
+        bool shortened = false;  // cut to a short step for an orb or a wave
+        std::vector<Aim> aims;        // ship/wave: flights to try instead of `options`
+        std::vector<Flight> flown;    // ship/wave: the flights already tried from here
+        std::vector<uint32_t> releases;  // dash: let go after this many frames (0 = never)
+        uint32_t tick = 4;   // ship/wave: frames between steering decisions
         double vy = 0;       // vertical movement per frame when the choice starts
         Obs start;
-        bool look = false;   // ship lookahead; `step` is then the stretch length
-        Branch branch[2];    // [0] keeps the button as it is, [1] changes it
-        size_t count() const { return ship ? targets.size() : options.size(); }
+        bool steered() const { return rule == Rule::Ship || rule == Rule::Wave; }
+        size_t count() const {
+            return rule == Rule::Dash ? releases.size() : steered() ? aims.size() : options.size();
+        }
     };
     struct Checkpoint {
         size_t depth = 0;    // taken just before m_path[depth] is played
@@ -361,25 +367,14 @@ private:
     Choice makeChoice(Obs const& o, uint32_t frame, InputMask prev, double vy) const;
     void startPass();
     void tryNext();
-    // Lookahead.cpp
-    static void resetBranches(Choice& c, InputMask prev);
-    void tryLook();
-    void flyFirst(Choice& c, Branch& b);
-    void flyFollow(Choice& c, Branch& b);
-    void arcDied(Obs const& o, uint32_t frame, InputMask mask);
-    static int bestBranch(Choice const& c);
-    void deadEnd();
-    void goTo(SnapPtr const& snap);
-    // A choice led to a live, new state: note progress and set up the next decision.
-    void accept(Obs const& o, uint32_t frame, InputMask mask, uint64_t key, SnapPtr const& here);
-    void solved(Obs const& o, uint32_t frame, InputMask mask);
-    // How the next ship decision is made (depends on the setting and on how stuck we are).
-    enum class ShipPlan { Rule, FineRule, Lookahead, Taps };
-    ShipPlan shipPlan() const;
     Obs play(Choice& c, bool again);
     static InputMask steer(double target, double y, double vy, bool flipped);
-    static bool sameAsEarlier(Choice const& c, double target);
+    static InputMask steerWave(double target, double y, double band, bool flipped, InputMask prev);
+    static InputMask steerFor(Choice const& c, Aim const& aim, Tick const& t);
+    void listReleases(Choice& c, uint32_t flight) const;
+    static bool sameAsEarlier(Choice const& c, Aim const& aim);
     void jumpBack();
+    static void requeue(Choice& c);
     void popChoice(bool forget);
     void debugRow(Obs const& o, uint32_t frame, InputMask mask, NodeStatus st);
 
@@ -393,9 +388,11 @@ private:
     InputMask m_heldAtStart = 0;
     Obs m_startObs;
     double m_vy = 0;            // vertical movement per frame after the last play()
-    uint32_t m_shipLevel = 0;  // how far down the ShipPlan list we are; back to 0 after a new best
-    uint32_t m_shipStuck = 0;  // ship rule deaths since the last new best
-    uint32_t m_arcStuck = 0;   // the same for lookahead arcs
+    uint32_t m_shipLevel = 0;   // flight rules: 0 = normal, 1 = finer, 2 = taps like everything else
+    uint32_t m_shipStuck = 0;
+    bool m_askedFullRewind = false;
+    uint32_t m_hardFrame = 0;   // furthest frame when the latest pass began again from the start
+    bool m_reverted = false;    // coarse timing was switched back on during this pass
 
     uint32_t m_step = 4;
     std::vector<Choice> m_path;
@@ -403,7 +400,6 @@ private:
     std::unordered_set<uint64_t> m_seen;
     size_t m_simDepth = 0;     // how many choices of m_path the game has played
     bool m_needRestore = false;
-    SnapPtr m_at;              // the checkpoint the game is exactly at right now, if any
 
     std::vector<Segment> m_best;
     double m_bestScore = 0;

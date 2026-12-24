@@ -1,7 +1,11 @@
 #include "GdBridge.hpp"
 
+#include "Config.hpp"
+
 #include <algorithm>
 #include <memory>
+#include <type_traits>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -30,6 +34,103 @@ void putBack(PlayerObject* p, PlayerPos const& pos) {
     p->m_lastPosition = pos.last;
 }
 
+template <class T>
+void copyIfPossible(T& to, T const& from) {
+    if constexpr (std::is_copy_assignable_v<T>) to = from;
+}
+
+// Player fields that decide whether a press still counts and whether a dash is under way.  A
+// rewind outside the game's own respawn cannot be trusted to bring them back.
+struct PlayerState {
+    bool jumpBuffered = false, stateRingJump = false, wasJumpBuffered = false, wasRobotJump = false;
+    bool stateJumpBuffered = false, statePreJump = false, touchedRing = false, touchedCustomRing = false;
+    bool touchedGravityPortal = false, touchedPad = false, ringJumpedSincePress = false, usedRingThisStep = false;
+    bool dashing = false;
+    double dashX = 0, dashY = 0, dashAngle = 0, dashStartTime = 0;
+    DashRingObject* dashRing = nullptr;
+    decltype(PlayerObject::m_usedRings) usedRings;
+    decltype(PlayerObject::m_touchedRings) touchedRings;
+};
+
+void readState(PlayerObject* p, PlayerState& s) {
+    if (!p) return;
+    s.jumpBuffered = p->m_jumpBuffered;
+    s.stateRingJump = p->m_stateRingJump;
+    s.wasJumpBuffered = p->m_wasJumpBuffered;
+    s.wasRobotJump = p->m_wasRobotJump;
+    s.stateJumpBuffered = p->m_stateJumpBuffered;
+    s.statePreJump = p->m_statePreJump;
+    s.touchedRing = p->m_touchedRing;
+    s.touchedCustomRing = p->m_touchedCustomRing;
+    s.touchedGravityPortal = p->m_touchedGravityPortal;
+    s.touchedPad = p->m_touchedPad;
+    s.ringJumpedSincePress = p->m_ringJumpedSincePress;
+    s.usedRingThisStep = p->m_usedRingThisStep;
+    s.dashing = p->m_isDashing;
+    s.dashX = p->m_dashX;
+    s.dashY = p->m_dashY;
+    s.dashAngle = p->m_dashAngle;
+    s.dashStartTime = p->m_dashStartTime;
+    s.dashRing = p->m_dashRing;
+    copyIfPossible(s.usedRings, p->m_usedRings);
+    copyIfPossible(s.touchedRings, p->m_touchedRings);
+}
+
+void writeState(PlayerObject* p, PlayerState const& s) {
+    if (!p) return;
+    p->m_jumpBuffered = s.jumpBuffered;
+    p->m_stateRingJump = s.stateRingJump;
+    p->m_wasJumpBuffered = s.wasJumpBuffered;
+    p->m_wasRobotJump = s.wasRobotJump;
+    p->m_stateJumpBuffered = s.stateJumpBuffered;
+    p->m_statePreJump = s.statePreJump;
+    p->m_touchedRing = s.touchedRing;
+    p->m_touchedCustomRing = s.touchedCustomRing;
+    p->m_touchedGravityPortal = s.touchedGravityPortal;
+    p->m_touchedPad = s.touchedPad;
+    p->m_ringJumpedSincePress = s.ringJumpedSincePress;
+    p->m_usedRingThisStep = s.usedRingThisStep;
+    p->m_isDashing = s.dashing;
+    p->m_dashX = s.dashX;
+    p->m_dashY = s.dashY;
+    p->m_dashAngle = s.dashAngle;
+    p->m_dashStartTime = s.dashStartTime;
+    p->m_dashRing = s.dashRing;
+    copyIfPossible(p->m_usedRings, s.usedRings);
+    copyIfPossible(p->m_touchedRings, s.touchedRings);
+}
+
+bool isDashOrb(GameObject* o) {
+    return o->m_objectType == GameObjectType::DashRing || o->m_objectType == GameObjectType::GravityDashRing;
+}
+
+bool isOrb(GameObject* o) {
+    switch (o->m_objectType) {
+        case GameObjectType::YellowJumpRing:
+        case GameObjectType::PinkJumpRing:
+        case GameObjectType::RedJumpRing:
+        case GameObjectType::GravityRing:
+        case GameObjectType::GreenRing:
+        case GameObjectType::DropRing:
+        case GameObjectType::CustomRing:
+        case GameObjectType::SpiderOrb:
+        case GameObjectType::TeleportOrb:
+        case GameObjectType::DashRing:
+        case GameObjectType::GravityDashRing: return true;
+        default: return false;
+    }
+}
+
+// Triggers that can move, turn, resize or remove something solid: move, toggle, rotate, follow,
+// follow player Y, scale, the area move / rotate / scale triggers, advanced follow, keyframes.
+bool movesGeometry(int objectId) {
+    switch (objectId) {
+        case 901: case 1049: case 1346: case 1347: case 1814: case 2067:
+        case 3006: case 3007: case 3008: case 3016: case 3033: return true;
+        default: return false;
+    }
+}
+
 // A retained checkpoint plus what it does not (reliably) carry.
 struct GdSnap {
     CheckpointObject* checkpoint = nullptr;
@@ -37,6 +138,8 @@ struct GdSnap {
     PlayerPos p1, p2;
     double yVel1 = 0, yVel2 = 0;
     pf::InputMask held = 0;
+    PlayerState state1, state2;
+    std::vector<std::pair<uint32_t, uint8_t>> used;  // index into m_tracked, activation bits
 
     GdSnap() = default;
     GdSnap(GdSnap const&) = delete;
@@ -98,6 +201,50 @@ void GdBridge::runUpdate() {
     flags.stepping = false;
 }
 
+void GdBridge::scanLevel() {
+    auto* pl = PlayLayer::get();
+    if (m_scanned || !pl || !pl->m_objects) return;
+    m_scanned = true;
+    size_t dashOrbs = 0;
+    for (unsigned int i = 0; i < pl->m_objects->count(); ++i) {
+        auto* object = static_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
+        if (!object) continue;
+        if (movesGeometry(object->m_objectID)) m_timed = true;
+        auto* enhanced = typeinfo_cast<EnhancedGameObject*>(object);
+        if (!enhanced) continue;
+        m_tracked.push_back(enhanced);
+        if (isOrb(enhanced)) {
+            m_orbs.push_back(enhanced);
+            if (isDashOrb(enhanced)) ++dashOrbs;
+        }
+    }
+    note(fmt::format("level scan: {} orbs ({} dash), moving triggers: {}, objects tracked for rewinds: {}",
+                     m_orbs.size(), dashOrbs, m_timed ? "yes" : "no", m_tracked.size()));
+}
+
+// The orb the player is touching and could still set off.
+pf::Orb GdBridge::orbAt(PlayerObject* player) const {
+    cocos2d::CCRect const mine = player->getObjectRect();
+    pf::Orb found = pf::Orb::None;
+    for (auto* orb : m_orbs) {
+        if (orb->m_activatedByPlayer1 && !orb->m_isMultiActivate) continue;
+        if (!mine.intersectsRect(orb->getObjectRect())) continue;
+        if (isDashOrb(orb)) return pf::Orb::Dash;
+        found = pf::Orb::Ring;
+    }
+    return found;
+}
+
+uint32_t GdBridge::preferredRestoreMethod() {
+    scanLevel();
+    std::string const mode = cfg::text("adv-rewind");
+    if (mode == "Quick") return 0;
+    // Moved objects only go home when the level is reset, as practice mode does.  Orbs need the
+    // player's own loader as well.
+    if (mode == "Full" || m_timed) return 2;
+    return m_orbs.empty() ? 0 : 1;
+}
+
 pf::Obs GdBridge::observe() {
     pf::Obs o;
     auto* pl = PlayLayer::get();
@@ -119,6 +266,11 @@ pf::Obs GdBridge::observe() {
     o.onGround = p->m_isOnGround;
     o.dual = pl->m_gameState.m_isDualMode;
     o.held = Engine::actualMask(pl);
+    scanLevel();
+    o.dashing = p->m_isDashing;
+    o.buffered = !m_orbs.empty() && p->m_stateRingJump;  // only an orb can use a buffered click
+    o.orb = orbAt(p);
+    o.timed = m_timed;
     o.dead = flags.dead || p->m_isDead;
     o.completed = flags.completed || pl->m_levelEndAnimationStarted;
     return o;
@@ -138,6 +290,15 @@ pf::SnapPtr GdBridge::saveState() {
     snap->held = Engine::actualMask(pl);
     if (pl->m_player1) snap->yVel1 = pl->m_player1->m_yVelocity;
     if (pl->m_player2) snap->yVel2 = pl->m_player2->m_yVelocity;
+    readState(pl->m_player1, snap->state1);
+    readState(pl->m_player2, snap->state2);
+    scanLevel();
+    for (uint32_t i = 0; i < m_tracked.size(); ++i) {
+        auto* object = m_tracked[i];
+        uint8_t const bits = static_cast<uint8_t>((object->m_activated ? 1 : 0) | (object->m_activatedByPlayer1 ? 2 : 0) |
+                                                  (object->m_activatedByPlayer2 ? 4 : 0));
+        if (bits) snap->used.emplace_back(i, bits);
+    }
     return snap;
 }
 
@@ -204,6 +365,24 @@ void GdBridge::restoreState(pf::SnapPtr const& snap, uint32_t method) {
             pl->loadFromCheckpoint(cp);
             break;
     }
+
+    // A respawn lets go of the buttons, so hold them again.  Whatever this press sets off is
+    // undone by the lines below.
+    m_engine.applyMask(pl, s->held);
+
+    // Orbs, pads and triggers used in the abandoned future count as unused again.
+    for (auto* object : m_tracked) {
+        object->m_activated = false;
+        object->m_activatedByPlayer1 = false;
+        object->m_activatedByPlayer2 = false;
+    }
+    for (auto const& [index, bits] : s->used) {
+        m_tracked[index]->m_activated = (bits & 1) != 0;
+        m_tracked[index]->m_activatedByPlayer1 = (bits & 2) != 0;
+        m_tracked[index]->m_activatedByPlayer2 = (bits & 4) != 0;
+    }
+    writeState(pl->m_player1, s->state1);
+    writeState(pl->m_player2, s->state2);
 
     putBack(pl->m_player1, s->p1);
     putBack(pl->m_player2, s->p2);

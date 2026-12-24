@@ -21,24 +21,29 @@ struct Gap {
     double x0, x1, lo, hi;  // ship: while x in [x0, x1) y must stay inside [lo, hi]
 };
 
-// A stretch of a ship level behind a portal: mini ship (quicker) and/or upside-down gravity.
-struct Zone {
-    double x0, x1;
-    bool mini, flipped;
+// Wave: an opening whose centre moves up and down with time (a moving obstacle).
+struct MovingGap {
+    double x0, x1, centre, half, amp, period, phase;
+};
+// A dash orb: a fresh (or buffered) press while touching it starts a straight flight that lasts
+// while the button is held, at most until x reaches `stopX`.
+struct DashOrb {
+    double x, y, r, slope, stopX;
 };
 
 struct Level {
-    enum class Kind { Cube, Ship, Platformer } kind = Kind::Cube;
+    enum class Kind { Cube, Ship, Platformer, Wave } kind = Kind::Cube;
     double endX = 600.0;
     double vx = 1.0;
     double jump = 1.0;
     double gravity = 0.0667;  // a jump lasts ~30 frames and peaks at ~7.5
     double ceiling = 30.0;    // ship
-    double thrust = 0.05;     // ship: change of vertical speed per frame
-    double vmax = 0.6;        // ship: top vertical speed
-    std::vector<Zone> zones;  // ship
     std::vector<Spike> spikes;
     std::vector<Gap> corridor;
+    std::vector<MovingGap> moving;
+    std::vector<DashOrb> orbs;
+    double waveSlope = 1.0;   // 2 = mini wave
+    double startY = 0.0;
 
     // "Checkpoint restore loses something": a low hazard that only exists in runs that were never
     // restored from a snapshot (i.e. replays from the level start).
@@ -53,6 +58,9 @@ struct State {
     pf::InputMask held = 0;
     bool dead = false;
     bool completed = false;
+    bool fresh = false;   // the current press has not been used yet
+    int dash = -1;        // orb being ridden
+    uint32_t used = 0;    // bit per orb
 };
 
 class ToySim : public pf::ISimulator {
@@ -82,6 +90,8 @@ public:
     void resetToStart() override {
         ++resets;
         m_s = State{};
+        m_s.y = m_lvl.startY;
+        m_s.onGround = m_lvl.startY <= 0;
         m_clean = true;
         m_pending = readyDelay;
     }
@@ -89,6 +99,9 @@ public:
     pf::Obs step(pf::InputMask mask) override {
         if (m_pending > 0) steppedWhileBusy = true;
         ++steps;
+        bool const was = pf::maskHas(m_s.held, pf::Button::Jump), is = pf::maskHas(mask, pf::Button::Jump);
+        if (is && !was) m_s.fresh = true;
+        if (!is) m_s.fresh = false;
         m_s.held = mask;
         ++m_s.frame;
         if (!m_s.dead && !m_s.completed) physics(mask);
@@ -103,10 +116,12 @@ public:
         o.yVel = m_s.yVel;
         o.percent = std::min(100.0, 100.0 * m_s.x / m_lvl.endX);
         o.speed = 1.0;
-        Zone const z = zoneAt(m_s.x);
-        o.size = z.mini ? 0.6f : 1.f;
-        o.flipped = z.flipped;
-        o.mode = m_lvl.kind == Level::Kind::Ship ? 1 : 0;
+        o.size = 1.f;
+        o.mode = m_lvl.kind == Level::Kind::Ship ? 1 : m_lvl.kind == Level::Kind::Wave ? 4 : 0;
+        o.dashing = m_s.dash >= 0;
+        o.buffered = !m_lvl.orbs.empty() && m_s.fresh;
+        o.timed = !m_lvl.moving.empty();
+        if (touching() >= 0) o.orb = pf::Orb::Dash;
         o.onGround = m_s.onGround;
         o.held = m_s.held;
         o.dead = m_s.dead;
@@ -129,17 +144,43 @@ public:
     std::string errorMessage() const override { return failed() ? "toy sim exploded" : ""; }
 
 private:
-    Zone zoneAt(double x) const {
-        for (auto const& z : m_lvl.zones)
-            if (x >= z.x0 && x < z.x1) return z;
-        return Zone{0, 0, false, false};
+    int touching() const {
+        for (size_t i = 0; i < m_lvl.orbs.size(); ++i) {
+            auto const& orb = m_lvl.orbs[i];
+            if (!(m_s.used & (1u << i)) && std::fabs(m_s.x - orb.x) <= orb.r && std::fabs(m_s.y - orb.y) <= orb.r)
+                return static_cast<int>(i);
+        }
+        return -1;
     }
+
     bool hiddenActive() const { return m_lvl.hidden && (m_clean || m_learned); }
 
     void physics(pf::InputMask mask) {
         auto& s = m_s;
         bool hold = pf::maskHas(mask, pf::Button::Jump);
-        switch (m_lvl.kind) {
+        if (s.dash >= 0 && (!hold || s.x >= m_lvl.orbs[static_cast<size_t>(s.dash)].stopX)) {
+            s.dash = -1;
+            s.yVel = 0;
+        }
+        int const orb = touching();
+        if (s.dash < 0 && orb >= 0 && s.fresh) {
+            s.dash = orb;
+            s.used |= 1u << orb;
+            s.fresh = false;
+            s.onGround = false;
+        }
+        if (s.dash >= 0) {
+            s.x += m_lvl.vx;
+            s.y += m_lvl.orbs[static_cast<size_t>(s.dash)].slope;
+        } else switch (m_lvl.kind) {
+            case Level::Kind::Wave: {
+                double const v = m_lvl.vx * m_lvl.waveSlope;
+                s.yVel = hold ? v : -v;
+                s.y = std::clamp(s.y + s.yVel, 0.0, m_lvl.ceiling);
+                s.x += m_lvl.vx;
+                s.onGround = false;
+                break;
+            }
             case Level::Kind::Cube:
             case Level::Kind::Platformer: {
                 double dx = m_lvl.vx;
@@ -151,6 +192,7 @@ private:
                 if (hold && s.onGround) {
                     s.yVel = m_lvl.jump;
                     s.onGround = false;
+                    s.fresh = false;
                 }
                 if (!s.onGround) {
                     s.yVel -= m_lvl.gravity;
@@ -165,10 +207,8 @@ private:
                 break;
             }
             case Level::Kind::Ship: {
-                Zone const z = zoneAt(s.x);
-                double const a = m_lvl.thrust * (z.mini ? 1.6 : 1.0);
-                double const top = m_lvl.vmax * (z.mini ? 1.25 : 1.0);
-                s.yVel = std::clamp(s.yVel + (hold != z.flipped ? a : -a), -top, top);
+                const double up = 0.05, down = 0.05, vmax = 0.6;
+                s.yVel = std::clamp(s.yVel + (hold ? up : -down), -vmax, vmax);
                 s.y += s.yVel;
                 if (s.y < 0) {
                     s.y = 0;
@@ -189,6 +229,11 @@ private:
         }
         for (auto const& g : m_lvl.corridor) {
             if (s.x >= g.x0 && s.x < g.x1 && (s.y < g.lo || s.y > g.hi)) s.dead = true;
+        }
+        for (auto const& g : m_lvl.moving) {
+            if (s.x < g.x0 || s.x >= g.x1) continue;
+            double const c = g.centre + g.amp * std::sin(6.283185307179586 * (s.frame + g.phase) / g.period);
+            if (std::fabs(s.y - c) > g.half) s.dead = true;
         }
         if (hiddenActive()) {
             auto const& h = m_lvl.hiddenSpike;
@@ -252,48 +297,6 @@ inline Level platformerLevel() {
     return l;
 }
 
-// A ship level built around a random flight, so there is always a way through: gates every
-// `period` frames, `margin` above and below where that flight went.  Zones are kept from `shape`.
-inline Level randomShip(uint32_t seed, Level shape, double period, double margin) {
-    uint64_t r = 0x9E3779B97F4A7C15ULL * (seed + 1);
-    auto next = [&]() {
-        r ^= r >> 12;
-        r ^= r << 25;
-        r ^= r >> 27;
-        return static_cast<uint32_t>((r * 0x2545F4914F6CDD1DULL) >> 32);
-    };
-    shape.kind = Level::Kind::Ship;
-    shape.corridor.clear();
-    shape.endX = 1400;
-    ToySim sim(shape);
-    sim.resetToStart();
-    std::vector<double> ys;
-    bool hold = true;
-    uint32_t left = 0;
-    for (int f = 0; f < 1400; ++f) {
-        if (left == 0) {
-            hold = !hold;
-            left = 3 + next() % 30;
-        }
-        --left;
-        bool const flipped = sim.observe().flipped;
-        double const y = sim.state().y;
-        bool h = hold;
-        if (y > shape.ceiling * 0.8) h = flipped;
-        if (y < shape.ceiling * 0.2) h = !flipped;
-        ys.push_back(sim.step(h ? pf::maskBit(pf::Button::Jump) : 0).y);
-    }
-    for (double x = 80; x + 20 < 1350; x += period + next() % 20) {
-        double lo = 1e9, hi = -1e9;
-        for (int f = static_cast<int>(x) - 1; f < static_cast<int>(x) + 16; ++f) {
-            lo = std::min(lo, ys[f]);
-            hi = std::max(hi, ys[f]);
-        }
-        shape.corridor.push_back({x, x + 15, lo - margin, hi + margin});
-    }
-    return shape;
-}
-
 // Deterministic pseudo random but always solvable: obstacles at least 45 frames apart, each of
 // them clearable with a single jump.
 inline Level randomCube(uint32_t seed) {
@@ -314,6 +317,78 @@ inline Level randomCube(uint32_t seed) {
         x += w + 45 + next() % 30;
     }
     l.endX = x + 40;
+    return l;
+}
+
+// ------------------------------------------------------------------------------------------
+// Wave and dash levels, in the game's own scale (a block is 30, 1x speed is about 1.3 a frame).
+// ------------------------------------------------------------------------------------------
+
+inline Level waveBase() {
+    Level l;
+    l.kind = Level::Kind::Wave;
+    l.vx = 1.3;
+    l.ceiling = 240.0;
+    l.startY = 105.0;
+    return l;
+}
+
+// Narrow openings at changing heights.
+inline Level tightWave(double half) {
+    Level l = waveBase();
+    double const c[] = {105, 135, 90, 150, 120, 75, 130, 100, 160, 115};
+    for (int i = 0; i < 10; ++i) l.corridor.push_back({150.0 + i * 110.0, 180.0 + i * 110.0, c[i] - half, c[i] + half});
+    l.endX = 1300;
+    return l;
+}
+
+// A long flat slot that can only be crossed by clicking fast.
+inline Level spamWave(double half) {
+    Level l = waveBase();
+    l.corridor.push_back({120, 900, 105 - half, 105 + half});
+    l.endX = 1000;
+    return l;
+}
+
+inline Level miniSpamWave() {
+    Level l = spamWave(5);
+    l.waveSlope = 2;
+    return l;
+}
+
+// Openings that bob up and down.
+inline Level movingWave() {
+    Level l = waveBase();
+    for (int i = 0; i < 8; ++i)
+        l.moving.push_back({160.0 + i * 130.0, 200.0 + i * 130.0, 110, 9, 45, 190.0, i * 47.0});
+    l.endX = 1250;
+    return l;
+}
+
+// A pit too wide to jump: dash across it, and let go in time to pass under the low beam.
+inline Level dashCube(double releaseFrom, double releaseTo) {
+    Level l;
+    l.vx = 1.3;
+    l.jump = 3.0;
+    l.gravity = 0.2;
+    l.endX = releaseTo + 260;
+    l.orbs = {{140, 15, 16, 0.0, 1e9}};
+    l.spikes = {{125, releaseFrom - 125, 8}};
+    // dashing into this kills; falling under it after letting go does not
+    l.corridor = {};
+    l.moving = {{releaseTo, releaseTo + 12, -40, 45, 0, 100, 0}};
+    return l;
+}
+
+// Two dash orbs in a row: the second needs the button let go and pressed again.
+inline Level chainDash() {
+    Level l;
+    l.vx = 1.3;
+    l.jump = 3.0;
+    l.gravity = 0.2;
+    l.orbs = {{140, 15, 16, 0.4, 260}, {285, 40, 18, 0.0, 540}};
+    l.spikes = {{125, 420, 8}};
+    l.endX = 640;
     return l;
 }
 

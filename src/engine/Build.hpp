@@ -3,6 +3,6 @@
 
 namespace apf {
 
-inline constexpr char kBuild[] = "v0.3.1 (ship rule skips repeat flights)";
+inline constexpr char kBuild[] = "v0.4.0 (wave rule, dash orbs, orb and moving-object rewinds)";
 
 }  // namespace apf

@@ -28,7 +28,8 @@ int64_t quant(double v, double step) {
 uint64_t stateKey(Obs const& o, InputMask mask, double qx, double qy, double qv) {
     uint64_t flags = static_cast<uint64_t>(o.mode) | (static_cast<uint64_t>(o.flipped) << 8) |
                      (static_cast<uint64_t>(o.onGround) << 9) | (static_cast<uint64_t>(o.dual) << 10) |
-                     (static_cast<uint64_t>(mask) << 16);
+                     (static_cast<uint64_t>(mask) << 16) | (static_cast<uint64_t>(o.dashing) << 24) |
+                     (static_cast<uint64_t>(o.buffered) << 25) | (static_cast<uint64_t>(o.orb) << 26);
     uint64_t h = 0x51ED270B3F1A2C4DULL;
     h = mixKey(h, static_cast<uint64_t>(quant(o.x, qx)));
     h = mixKey(h, static_cast<uint64_t>(quant(o.y, qy)));
@@ -36,6 +37,8 @@ uint64_t stateKey(Obs const& o, InputMask mask, double qx, double qy, double qv)
     h = mixKey(h, static_cast<uint64_t>(quant(o.speed, 0.01)));
     h = mixKey(h, static_cast<uint64_t>(quant(o.size, 0.05)));
     h = mixKey(h, flags);
+    // Moving objects: waiting in one place is not the same state a quarter of a second later.
+    if (o.timed) h = mixKey(h, static_cast<uint64_t>(o.frame / 15));
     return h;
 }
 
@@ -118,6 +121,7 @@ void BeamSearch::begin(SnapPtr startSnap, uint32_t startFrame, InputMask held, O
     m_layer = 0;
     m_width = m_opt.beamWidth;
     m_rootRestarts = 0;
+    m_restartBase = 0;
     m_exhausted = false;
     m_stats = SearchStats{};
     m_stats.beamWidth = m_width;
@@ -268,16 +272,18 @@ void BeamSearch::expandOne(NodePtr const& node, InputMask mask) {
         return;
     }
 
+    // Clicking fast is how a wave flies, and a dash only lasts while held: neither is waste.
+    bool const wave = o.mode == static_cast<uint8_t>(Mode::Wave);
     bool toggled = mask != node->mask;
     child->toggleLoad = node->toggleLoad * static_cast<float>(std::pow(m_opt.toggleDecay, m_opt.chunk)) +
-                        (toggled ? 1.f : 0.f);
+                        (toggled && !wave ? 1.f : 0.f);
     child->toggles = node->toggles + (toggled ? 1u : 0u);
-    child->heldFrames = node->heldFrames + (mask ? f - node->frame : 0u);
+    child->heldFrames = node->heldFrames + (mask && !wave && !o.dashing ? f - node->frame : 0u);
     float noise = static_cast<float>(rand64() % 1000ULL) * 1e-6f;
     // toggleLoad fades, so on its own an old pointless click soon costs less than the noise.
     child->score = static_cast<float>(o.x) - static_cast<float>(m_opt.toggleCost) * child->toggleLoad -
                    0.01f * static_cast<float>(child->toggles) - 0.001f * static_cast<float>(child->heldFrames) + noise;
-    child->key = stateKey(o, mask, m_opt.qx, m_opt.qy, m_opt.qv);
+    child->key = stateKey(o, mask, m_opt.qx, wave ? m_opt.qy * 0.5 : m_opt.qy, m_opt.qv);
     child->fkey = stateKey(o, mask, m_opt.fx, m_opt.fy, m_opt.fv);
 
     if (m_banned.count(mixKey(child->layer, child->fkey))) {
@@ -475,7 +481,21 @@ void BeamSearch::backtrack() {
         resetLayerState();
     };
 
+    // Out of alternatives with this step size: the timing that gets through may be finer than
+    // that, so halve the step and search again before giving up.
+    auto refine = [&]() {
+        if (m_opt.chunk <= 1) return false;
+        m_opt.chunk /= 2;
+        m_banned.clear();
+        m_exhausted = false;
+        m_rootRestarts = 0;
+        m_restartBase = m_stats.restarts;
+        restartFromRoot();
+        return true;
+    };
+
     if (m_exhausted) {
+        if (refine()) return;
         // everything below the root has been proven fatal at this resolution; forget what we
         // "learned" (it may be too coarse) and try once more with a wider beam
         if (++m_rootRestarts > 2) {
@@ -491,7 +511,8 @@ void BeamSearch::backtrack() {
         return;
     }
 
-    if (m_stats.restarts > m_opt.maxRestarts) {
+    if (m_stats.restarts - m_restartBase > m_opt.maxRestarts) {
+        if (refine()) return;
         fail("Gave up after " + std::to_string(m_opt.maxRestarts) + " backtracks");
         return;
     }
@@ -519,6 +540,7 @@ void BeamSearch::backtrack() {
         return;
     }
 
+    if (refine()) return;
     if (++m_rootRestarts > 3) {
         fail("Ran out of alternatives after " + std::to_string(m_stats.restarts) + " backtracks");
         return;

@@ -44,6 +44,9 @@ public:
     virtual void restoreState(SnapPtr const& snap, uint32_t method) = 0;
     virtual uint32_t restoreMethods() const { return 1; }
     virtual std::string restoreMethodName(uint32_t /*method*/) const { return "default"; }
+    // Which way to try first.  Asked once per job, when the restarted level is running.  A level
+    // with orbs or moving objects needs a heavier rewind than a plain one.
+    virtual uint32_t preferredRestoreMethod() { return 0; }
     virtual void setProgress(uint64_t progress) = 0;
     // Hold exactly these buttons from now on.
     virtual void applyMask(InputMask mask) = 0;
@@ -137,7 +140,9 @@ private:
     uint64_t m_mismatches = 0;
     uint64_t m_restoreChecks = 0;
     uint64_t m_restoreMisses = 0;
-    uint32_t m_method = 0;  // the restore method that works (0 until a check shows otherwise)
+    uint32_t m_method = 0;  // the restore method in use
+    bool m_methodChosen = false;
+    uint32_t m_badMethods = 0;  // one bit per method that failed the rewind test
     std::vector<std::string> m_notes;
 };
 

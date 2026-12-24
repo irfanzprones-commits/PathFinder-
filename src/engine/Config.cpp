@@ -34,11 +34,6 @@ pf::GenOptions genOptions(bool platformer, bool twoPlayer, uint32_t startFrame, 
     if (beam > 0) s.beamWidth = static_cast<uint32_t>(beam);
     s.maxRestarts = static_cast<uint32_t>(std::max<int64_t>(1, integer("gen-max-restarts")));
     s.platformer = platformer;
-    // Fast mode only (the beam search has no ship rule or lookahead).
-    std::string const ship = text("gen-ship-method");
-    s.shipLookahead = ship == "Heights"     ? pf::ShipLook::Off
-                      : ship == "Lookahead" ? pf::ShipLook::Always
-                                            : pf::ShipLook::WhenStuck;
 
     // A snapshot of the real game is far heavier than one of the toy worlds the defaults were
     // tuned on, so remember fewer pruned nodes for backtracking.

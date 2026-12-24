@@ -42,8 +42,6 @@ struct GenProgress {
     uint64_t expansions = 0;
     uint32_t restarts = 0;
     bool ship = false;
-    bool look = false;      // the latest work was a ship lookahead flight
-    uint64_t arcs = 0;      // ship lookahead flights so far
     uint32_t stepSize = 0;  // practice search only (0 = beam search)
 };
 

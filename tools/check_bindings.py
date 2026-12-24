@@ -33,8 +33,9 @@ MANIFEST_FIELDS = {
     "GJBaseGameLayer": [
         "m_player1", "m_player2", "m_gameState", "m_levelSettings", "m_extraDelta", "m_started",
         "m_levelEndAnimationStarted", "m_queuedButtons", "m_randomSeed", "m_isPlatformer", "m_level",
-        "m_levelLength", "m_anticheatSpike", "m_isPracticeMode", "m_attempts",
+        "m_levelLength", "m_anticheatSpike", "m_isPracticeMode", "m_attempts", "m_objects",
     ],
+    "EnhancedGameObject": ["m_activated", "m_activatedByPlayer1", "m_activatedByPlayer2", "m_isMultiActivate"],
     "PlayLayer": ["m_level", "m_levelLength", "m_checkpointArray"],
     "GameObject": ["m_objectID", "m_objectType", "m_lastPosition"],
     "CheckpointObject": ["m_player1Checkpoint", "m_player2Checkpoint"],
@@ -44,6 +45,10 @@ MANIFEST_FIELDS = {
         "m_isShip", "m_isBird", "m_isBall", "m_isDart", "m_isRobot", "m_isSpider", "m_isSwing",
         "m_isDead", "m_isUpsideDown", "m_isOnGround", "m_yVelocity", "m_holdingButtons",
         "m_playerSpeed", "m_vehicleSize", "m_position",
+        "m_isDashing", "m_dashX", "m_dashY", "m_dashAngle", "m_dashStartTime", "m_dashRing", "m_jumpBuffered",
+        "m_stateRingJump", "m_wasJumpBuffered", "m_wasRobotJump", "m_stateJumpBuffered", "m_statePreJump",
+        "m_touchedRing", "m_touchedCustomRing", "m_touchedGravityPortal", "m_touchedPad",
+        "m_ringJumpedSincePress", "m_usedRingThisStep", "m_usedRings", "m_touchedRings",
     ],
     "GJGameLevel": ["m_levelID", "m_levelName"],
     "FMODAudioEngine": ["m_musicVolume", "m_sfxVolume"],
@@ -52,6 +57,7 @@ MANIFEST_FIELDS = {
 
 # (class, function name, parameter count) - every game function the glue calls or hooks
 MANIFEST_CALLS = [
+    ("GameObject", "getObjectRect", 0),
     ("GJBaseGameLayer", "handleButton", 3),
     ("GJBaseGameLayer", "processCommands", 3),
     ("GJBaseGameLayer", "update", 1),

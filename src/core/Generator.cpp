@@ -108,6 +108,7 @@ SearchOptions Generator::searchOptionsForRound() const {
     o.beamWidth = std::min<uint32_t>(o.maxBeamWidth, static_cast<uint32_t>(o.beamWidth * growth));
     // The practice search has no randomness: after a failed check, use finer timing instead.
     if (o.practice) o.shipSegment -= 8 * std::min<uint32_t>(m_round, 2);  // fly a different path this time
+    if (o.practice) o.waveSegment -= std::min<uint32_t>(o.waveSegment / 2, 2 * std::min<uint32_t>(m_round, 2));
     if (o.practice) o.chunk = std::max<uint32_t>(1, o.chunk >> std::min<uint32_t>(m_round, 2));
     return o;
 }
@@ -164,12 +165,6 @@ void Generator::absorbSearch() {
     m_totals.restores += s.restores;
     m_totals.saves += s.saves;
     m_totals.restarts += s.restarts;
-    if (s.arcs) {
-        note("Ship lookahead: " + std::to_string(s.arcs) + " flights, " + std::to_string(s.arcDeaths) +
-             " of them died, stretch halved " + std::to_string(s.shrinks) + " time(s)");
-    }
-    m_totals.arcs += s.arcs;
-    m_totals.arcDeaths += s.arcDeaths;
     if (s.drifts) note("Rewinds that did not land where they should: " + std::to_string(s.drifts));
     m_totals.layers = std::max(m_totals.layers, s.layers);
     m_totals.beamWidth = s.beamWidth;
@@ -309,7 +304,6 @@ GenProgress Generator::progress() const {
     p.expansions = m_totals.expansions;
     p.restarts = m_totals.restarts;
     p.beamWidth = m_totals.beamWidth;
-    p.arcs = m_totals.arcs;
     if (m_search) {
         p.layer = m_search->layer();
         p.beam = m_search->beamSize();
@@ -319,8 +313,6 @@ GenProgress Generator::progress() const {
         p.beamWidth = m_search->stats().beamWidth;
         p.stepSize = m_search->stats().stepSize;
         p.ship = m_search->stats().ship;
-        p.look = m_search->stats().look;
-        p.arcs += m_search->stats().arcs;
         p.percent = m_search->bestObs().percent;
         p.bestPercent = std::max(p.bestPercent, m_search->bestObs().percent);
     }
@@ -343,8 +335,6 @@ std::string Generator::summaryCsv() const {
     row("saves", std::to_string(m_totals.saves));
     row("backtracks", std::to_string(m_totals.restarts));
     row("deepest_layer", std::to_string(m_totals.layers));
-    row("lookahead_flights", std::to_string(m_totals.arcs));
-    row("lookahead_flights_died", std::to_string(m_totals.arcDeaths));
     row("trace_rows", std::to_string(m_trace.size()));
     row("node_rows", std::to_string(m_debugNodes.size()));
     return out;

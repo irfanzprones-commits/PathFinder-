@@ -82,13 +82,6 @@
 			"default": "Fast",
 			"one-of": ["Fast", "Deep"]
 		},
-		"gen-ship-method": {
-			"type": "string",
-			"name": "Ship method",
-			"description": "Fast mode only. Auto flies to chosen heights and, where that keeps dying, looks two steps ahead (hold or release). Lookahead does that for every ship decision: often 10 times more checkpoint loads or worse. Heights is the v0.3 behaviour.",
-			"default": "Auto",
-			"one-of": ["Auto", "Lookahead", "Heights"]
-		},
 		"gen-chunk": {
 			"type": "int",
 			"name": "Frames per decision",
@@ -198,6 +191,13 @@
 			"name": "Swap player 1 and 2 clicks",
 			"description": "Only for two-player levels, and only if recorded or replayed clicks end up on the wrong player: reads the game's \"is player 1\" flag the other way round.",
 			"default": false
+		},
+		"adv-rewind": {
+			"type": "string",
+			"name": "Checkpoint rewind",
+			"description": "Auto: reset the whole level on every rewind when it has moving objects (slower, but they go back where they were). Quick: never do that first. Full: always do it.",
+			"default": "Auto",
+			"one-of": ["Auto", "Quick", "Full"]
 		},
 		"adv-verify-restore": {
 			"type": "bool",

@@ -26,6 +26,7 @@ public:
     // pf::LiveSim checks after every restore that the player really went back and moves on to the
     // next way when it did not.
     void restoreState(pf::SnapPtr const& snap, uint32_t method) override;
+    uint32_t preferredRestoreMethod() override;
     uint32_t restoreMethods() const override { return 3; }
     std::string restoreMethodName(uint32_t method) const override;
     void setProgress(uint64_t progress) override;
@@ -37,6 +38,14 @@ public:
 
 private:
     void note(std::string text);
+    // Once per job: find the orbs, the objects that remember being used, and moving triggers.
+    void scanLevel();
+    pf::Orb orbAt(PlayerObject* player) const;
+
+    bool m_scanned = false;
+    bool m_timed = false;                          // the level has triggers that move things
+    std::vector<EnhancedGameObject*> m_tracked;    // owned by the level
+    std::vector<EnhancedGameObject*> m_orbs;       // subset of the above
 
     Engine& m_engine;
     std::vector<std::string> m_notes;

@@ -48,6 +48,9 @@ inline const char* buttonName(Button b) {
     return "?";
 }
 
+// What kind of orb the player is touching and could still activate.
+enum class Orb : uint8_t { None = 0, Ring = 1, Dash = 2 };
+
 // What the simulator reports after every physics frame.  `frame` is the number of frames that
 // have elapsed since the level started (i.e. the state is the one *after* the step).
 struct Obs {
@@ -65,6 +68,10 @@ struct Obs {
     InputMask held = 0;      // buttons the engine itself reports as held
     bool dead = false;
     bool completed = false;
+    bool dashing = false;    // riding a dash orb: lasts only while the button stays held
+    bool buffered = false;   // the held press has not been used yet, so it would still set off an orb
+    bool timed = false;      // the level has moving objects: the same place at another time differs
+    Orb orb = Orb::None;
 };
 
 }  // namespace pf

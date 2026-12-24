@@ -134,8 +134,7 @@ void Job::refreshOverlay() {
     }
     std::string detail;
     if (p.phase == pf::GenPhase::Search) {
-        if (p.look) detail = fmt::format("Ship lookahead: hold or release, two steps ahead.  Flights: {}", p.arcs);
-        else if (p.ship) detail = fmt::format("Ship rule: pick a height, fly to it, crash, pick another.  Tries: {}", p.expansions);
+        if (p.ship) detail = fmt::format("Flying: pick a height, fly to it, crash, pick another.  Tries: {}", p.expansions);
         else detail = p.stepSize ? fmt::format("Play, die, rewind, try again.  Tries: {}  Timing: {} frame(s)", p.expansions, p.stepSize)
                             : fmt::format("Deep mode.  Tries: {}  Paths kept: {}", p.expansions, p.beam);
     } else if (p.phase == pf::GenPhase::Verify) {

@@ -62,6 +62,11 @@ bool LiveSim::ready() {
         return false;
     }
     m_bridge.setWaitingForStart(false);
+    if (!m_methodChosen) {
+        m_methodChosen = true;
+        uint32_t const methods = std::max<uint32_t>(1, m_bridge.restoreMethods());
+        m_method = std::min(m_bridge.preferredRestoreMethod(), methods - 1);
+    }
     bool const testRewind = m_needRewindTest && m_opt.verifyRestore && m_opt.rewindTestFrames > 0;
     if (m_needCalibration || testRewind) {
         if (m_needCalibration) calibrate();
@@ -155,6 +160,7 @@ void LiveSim::rewindTest() {
         }
         detail = "frame " + std::to_string(k + 1) + " after the rewind: x=" + num(again[k].x) + " y=" + num(again[k].y) +
                  ", first time: x=" + num(expected[k].x) + " y=" + num(expected[k].y);
+        m_badMethods |= 1u << method;
         m_notes.push_back("Rewind test failed with restore method \"" + m_bridge.restoreMethodName(method) + "\": " + detail);
     }
     fail("Loading a checkpoint does not rewind the game completely (" + detail +
@@ -261,7 +267,7 @@ void LiveSim::restore(SnapPtr const& snap) {
 // By convention the bridge's last restore method is its most complete one.
 bool LiveSim::useFullRewind() {
     uint32_t const last = std::max<uint32_t>(1, m_bridge.restoreMethods()) - 1;
-    if (m_method == last) return false;
+    if (m_method == last || (m_badMethods & (1u << last))) return false;
     m_method = last;
     m_notes.push_back("Using restore method \"" + m_bridge.restoreMethodName(last) + "\" from now on");
     return true;

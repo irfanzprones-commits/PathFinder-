@@ -3,7 +3,7 @@
 Generates click macros for you by searching the level, and records, replays, edits and exports macros.
 
 > **Read this first — status.** This project was written without access to Geometry Dash.
-> * **Verified:** the engine-independent core (macro model, CSV, beam search, generator, live-simulator protocol) has 116 native unit tests that pass under AddressSanitizer + UBSan. A static script (`tools/check_bindings.py`) confirms that every game function the mod hooks exists in the 2.2091 bindings with the same parameters and an address on Windows, macOS, iOS and Android, and that every game field it reads exists.
+> * **Verified:** the engine-independent core (macro model, CSV, beam search, generator, live-simulator protocol) has 121 native unit tests that pass under AddressSanitizer + UBSan. A static script (`tools/check_bindings.py`) confirms that every game function the mod hooks exists in the 2.2091 bindings with the same parameters and an address on Windows, macOS, iOS and Android, and that every game field it reads exists.
 > * **Not verified:** the Geode-facing code (`src/engine`, `src/ui`, `src/main.cpp`) has **never been compiled against Geode and never been run in the game.** Expect compile errors to fix on the first build and behaviour to tune in the first test level. The "assumptions I could not check" section lists exactly what to look at first.
 
 ## What it does
@@ -94,8 +94,8 @@ frame,sub,button,down,player2
 
 All in the mod's settings page. The ones you will touch:
 
-* **Ship method** (Fast mode) — Auto (default), Lookahead or Heights; see "Ship lookahead" below.
 * **Search mode** — Fast (default) works like practice mode: play forward, rewind only after a death, use finer timing where it gets stuck. Deep is the older beam search: much slower and uses more memory, for when Fast cannot get through. *Candidate paths* and *Widening rounds* only affect Deep.
+* **Checkpoint rewind** (advanced) — Auto (default) resets the whole level on every rewind when it has moving triggers, so moved objects go back. That is slower. Quick never tries it first; Full always does.
 * **Verify the result** / **Repair rounds** — play the result back and repair it.
 * **Time per screen frame (ms)** — how long the search may block each drawn frame.
 * **Keep partial results**, **Replay after generating**, **Mute while generating**.
@@ -103,36 +103,17 @@ All in the mod's settings page. The ones you will touch:
 * **Physics steps per frame** — leave at 0: the mod measures it at the start of each job.
 * **Check checkpoint restores** (advanced, on) — after every checkpoint load during a job, check that the player really went back to where the checkpoint was taken. Turn it off only if the check stops a job that would otherwise work.
 
-## Ship lookahead
-
-In a ship section the search can try the next two decisions before it commits: **release-release, release-hold, hold-release, hold-hold**, each held for one stretch (32 frames to begin with). The flights run in the real game from a checkpoint, so mini ship and gravity portals need no special handling.
-
-* A first stretch that dies takes both of its flights with it. Of the rest, one with two ways on beats one with a single way on; otherwise the button is left alone.
-* Only the first stretch is committed. If everything after it dies, the search comes back for the runner-up.
-* Where nothing works out the stretch is halved (16, 8, 4) for that decision only, then the search goes back one decision.
-* When "leave the button alone" already has two ways on, the other button cannot beat it and is not flown unless the search returns.
-
-**Ship method** decides when this is used. *Auto* flies the height rule and switches to the lookahead after 300 deaths without new progress, back again after the next new best. *Lookahead* uses it for every ship decision, which costs many more checkpoint loads.
-
-### What was measured (toy model, not Geometry Dash)
-
-The tests use a small ship model. Every random level is built around a real flight, so all can be finished. Results on 800 levels not used for tuning, covering floaty and twitchy physics, roomy to very narrow gates, and mini ship and gravity zones:
-
-| Ship method | Levels solved (of 800) | Typical checkpoint loads, roomy levels | Typical checkpoint loads, tight levels |
-|---|---|---|---|
-| Heights | 547 | 115 – 547 | 3,085 – 9,109 |
-| Auto | 797 | 115 – 547 | 1,109 – 7,625 |
-| Lookahead | 800 | 1,213 – 6,063 | 3,867 – 7,364 |
-
-("Typical" is the median; a range covers the two physics settings.)
-
-On a second set scaled closer to the game (a block is 30 units, default settings, gentler physics relative to the gates) the height rule already solved all 800, so **Auto never needed the lookahead**, and **Lookahead** solved all 800 too but with about 16 to 56 times as many checkpoint loads (3,200 – 5,900 against 105 – 332). Which of the two sets a real level resembles has not been tested. Start with Auto.
-
 ## How the search works (short)
 
 The unit of time is one physics step (macro frame). A job restarts the level, measures how many internal slices the game runs per step, and then drives the live game one step at a time with its own update loop. Every decision is "which buttons are held for the next *chunk* of steps"; the state of each candidate is a game checkpoint. Candidates are scored by progress, survival and a few shape terms (vehicle mode, speed, gravity), bucketed so that near-identical states do not crowd the beam, and pruned. If a layer has no survivors, the search rewinds to the best remembered alternatives and widens the beam; if it still cannot continue, it reports the furthest point it reached and (optionally) keeps that partial macro.
 
 The core is plain C++17 with no Geode dependency (`src/core`), driven through two small interfaces (`ISimulator`, `IGameBridge`), which is what made it testable on toy levels without the game.
+
+**Waves (Fast).** Each choice is a flight towards a height, steered every single step: first relaxed flights (fewer clicks), then exact ones for narrow openings. If the flights run out it falls back to single-step taps.
+
+**Dash orbs (Fast).** On contact the search decides every step, pressing first. While dashing, the only decision is when to let go: first it holds to the end, then it tries earlier releases, coarse ones first.
+
+**Rewinds.** After loading a checkpoint the mod restores which orbs, pads and triggers were used and the player's dash and click-buffer fields. Levels with moving triggers are also reset first.
 
 ## Troubleshooting
 
@@ -153,7 +134,7 @@ The core is plain C++17 with no Geode dependency (`src/core`), driven through tw
 7. Random-trigger levels: *Pin the random seed* is best effort only.
 8. Memory use of many checkpoints on very large levels.
 9. No native file picker: import by dropping files into `imports/`.
-10. The ship lookahead has only flown in the toy model. In the game, check that the log's "Ship lookahead" line appears on a hard ship part and that "Rewinds that did not land where they should" does not: every flight relies on a checkpoint load bringing the ship back exactly. It also keeps up to two extra checkpoints per decision, so watch memory on long ship parts when **Ship method** is *Lookahead*.
+10. v0.4.0: that writing the activation flags and player fields back is enough to reuse an orb; that reset-then-load puts moving objects back; that comparing hitbox rectangles is a good enough test for touching an orb; and that `m_stateRingJump` means "this press is still unused". Checked against the bindings and compiled against stand-in types only.
 11. The Geode-facing code (`src/engine`, `src/ui`, `src/main.cpp`) was checked by reading the Geode 6.1.0 headers and the GD 2.2091 bindings, plus the static script above. v0.1.0 has been built and run by a user; the v0.1.1 changes to it were only syntax-checked against stand-in game types, not built with the real SDK.
 
 ## Project layout
@@ -164,7 +145,7 @@ src/core/    pure C++: Macro, Csv, Search (beam search), Generator, Timeline, Li
 src/engine/  Geode glue: Engine, hooks, GdBridge (the live game as a simulator), Job, Files, Config
 src/ui/      HUD, control panel, click editor, macro manager
 src/main.cpp hotkeys
-tests/       116 native unit tests (core only)
+tests/       121 native unit tests (core only)
 tools/       check_bindings.py — static check of the glue against the .bro bindings
 ```
 

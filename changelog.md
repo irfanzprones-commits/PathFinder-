@@ -1,8 +1,12 @@
 # v0.4.0
 
-* **Ship lookahead** (Fast mode): before committing, flies the four hold / release pairs two stretches ahead in the real game, commits only the first, and comes back for the runner-up if that leads nowhere. A stretch is halved (32, 16, 8, 4 frames) where nothing works out.
-* New setting **Ship method**: **Auto** (default: the v0.3 height rule, with the lookahead where that keeps dying), **Lookahead** (always), **Heights** (v0.3 behaviour).
-* The debug tables show where the lookahead flights died, and the log and summary count them.
+* **Wave rule** (Fast mode): steers to a height, deciding every frame, so narrow gaps and click spam are reachable.
+* **Dash orbs** (Fast mode): presses on contact, holds, then tries different moments to let go.
+* Rewinds now restore which orbs, pads and triggers were used, and the player's dash and buffered-click state.
+* Levels with moving triggers reset the whole level on rewind. New setting *Checkpoint rewind*.
+* Deep mode halves its step before giving up, and no longer counts wave clicks against a path.
+* Fixed: on waves, jumping back could drop unexplored branches and then report that every timing dies.
+* A search that used to stop with that message first tries again from the start with finer timing.
 
 # v0.3.1
 
